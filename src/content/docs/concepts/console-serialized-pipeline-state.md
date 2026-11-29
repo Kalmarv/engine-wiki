@@ -1,6 +1,6 @@
 ---
 title: Console serialized pipeline state (D3D12.X)
-description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, and what the blobs they point to hold."
+description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, and the RDNA 2 code of its shader pack."
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -64,6 +64,23 @@ The 20-byte id blob is a dword that is different in every entry, the dword `3`, 
 
 Every code blob begins with a dword of the form `0xD580xxxx`, and its words match the scalar and vector encodings of
 AMD's GCN and RDNA instruction sets (`0xBE88xxxx`, `0xBFA0xxxx`, `0xF4xxxxxx`). :inferred
+
+### The console code in the shader pack
+
+The title's shader pack, `shaders.rpf`, holds 2,689 compute programs as console code, as many as the compute cache
+has entries. 712 of them have 64 KB or more of code, and 675 of those 712 are programs named `CS_RaytracingResolve`.
+:observed[every compute program of the pack]
+
+Decoded as RDNA 2, the programs read as follows:
+
+| What | Where | Confidence |
+|---|---|---|
+| Image instructions mostly take their addresses in the non-sequential (NSA) form, a list of registers that need not follow one another, such as `image_sample_l v23, [v12, v13, v19]` | 41 of 41 `image_sample_l` in one program; 267 of 279 `image_load` in another (`CS_TemporalResolve2_Water`) | :observed[two programs] |
+| The ray-traced shadow programs (`RTShadowTrace`) use `image_bvh_intersect_ray`, the ray and bounding-box test of the hardware | the programs of a sample of large compute programs | :observed[a sample] |
+| Some programs run as 64-lane waves (wave64), among them the `CS_ShadowRenderTiledCascades` programs | a sample of large compute programs | :observed[a sample] |
+
+The NSA address form is not part of GCN, and the ray-intersection instruction arrived with RDNA 2, so the console code
+is RDNA 2, the architecture of the Xbox Series GPU. :inferred
 
 ## The graphics entry
 

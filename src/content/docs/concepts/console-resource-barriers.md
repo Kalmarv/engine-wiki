@@ -1,0 +1,33 @@
+---
+title: Resource barriers on the console (D3D12.X)
+description: "How a console title moves its textures between uses through Direct3D 12.X: enhanced barriers, which name layouts, at command-list slot 146, and almost no legacy state transitions."
+sources:
+  - title: "Direct3D 12 enhanced barriers specification"
+    url: https://microsoft.github.io/DirectX-Specs/d3d/D3D12EnhancedBarriers.html
+    note: barrier groups, layouts, sync and access bits, and how they differ from resource states
+  - title: XCL (barrier_groups.rs)
+    url: https://github.com/xcl-dev/xcl/blob/fdd1ac2dcf67465655e7fc260d2e9347a638ac8c/crates/xcl/src/hle/d3d12x/barrier_groups.rs
+    note: an Xbox Series compatibility layer; the command-list slot of Barrier and the call counts of one retail frame
+---
+
+A GPU texture must be moved between uses before it is used a different way: from being drawn into as a render target
+to being sampled, or from depth testing to being read by a shader. The driver uses the move to decompress or flush
+the texture. Direct3D 12 has two ways to say it. Legacy `ResourceBarrier` transitions name resource states. Enhanced
+barriers (`Barrier`, which takes groups of texture, buffer and global barriers) name a layout for each texture, plus
+the synchronisation and access bits for the work on either side. :sourced[Direct3D 12 enhanced barriers specification]
+
+## Which call a console title uses
+
+On the extended (D3D12.X) command list, `Barrier(groups)` is at vtable slot 146. :sourced[XCL]
+A title that uses layouts makes all its texture transitions through that call: one frame of a retail title held
+thousands of `Barrier` calls and 15 legacy `ResourceBarrier` calls, all 15 from its upscaler. :sourced[XCL]
+The textures it moves this way include depth buffers that it moves into the unordered-access layout, so that shaders
+can write them. :sourced[XCL]
+
+A layout says how a texture is held; the access bits only say which uses the title makes of it there. A barrier to
+the undefined layout means the title no longer needs what the texture holds. :sourced[Direct3D 12 enhanced barriers specification]
+
+:::open[How many barriers a frame holds, and which layouts they use]
+The counts above come from one frame of one title, as an outside project reports them. How many `Barrier` calls a
+whole capture holds, and which layouts they name, has not been counted.
+:::

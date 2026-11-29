@@ -8,7 +8,7 @@ sources:
     note: the DXIL operation table, with the description of each operation
   - title: D3D11.3 functional specification
     url: https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm
-    note: Direct3D's floating-point conversion rules (3.2.2) and f32tof16 (22.13.2)
+    note: Direct3D's floating-point conversion rules (3.2.2), frc (22.10.7) and f32tof16 (22.13.2)
   - title: DirectXShaderCompiler, DxilOperations.cpp
     url: https://github.com/microsoft/DirectXShaderCompiler/blob/main/lib/DXIL/DxilOperations.cpp
     note: the compiler's table of DXIL operations, with the function attribute of each; read at the release tags named below
@@ -283,6 +283,22 @@ The whole set behaves the same way without the changes. 30b0eb9b converts 7,924 
 fails on are the same six as after the changes. 3.1 converts 117 of the 2,904 modules it was run on (4.0 %): 2,141 crash, 624 give
 invalid SPIR-V and 22 run past 120 s. :observed[7,930 generated compute modules with 30b0eb9b, 2,904 of them with 3.1, dxil-spirv
 command line with validation]
+
+## The fractional part (`Frc`)
+
+`dx.op.unary` with operation 22, `Frc`, gives the fractional part of a float. DXIL's operation table gives a finite input's
+result as `[+0,1)`, and Direct3D 11's `frc` is `src0 - round_ni(src0)` with the same range for every
+finite input. :sourced[DXIL.rst; D3D11.3 functional specification, 22.10.7]
+
+The NVIDIA driver 610.74 (GeForce RTX 5070 Ti) returns 1.0 for a small negative input: `Frc` of -2^-25 (0xb3000000) gives
+0x3f800000, where the largest float below 1, 0x3f7fffff, is the result in range. :observed[generated compute modules, one input,
+one driver] The exact difference 1 - 2^-25 lies halfway between 0x3f7fffff and 1.0, and rounding it to nearest even gives 1.0,
+which fits a driver that computes `x - floor(x)` and does not hold the result below 1. :inferred
+
+:::open[Which drivers keep `Frc` below 1?]
+Only the one NVIDIA driver has been measured, on the one input. Whether AMD, Intel and WARP return 0x3f7fffff for -2^-25,
+and which other inputs reach 1.0 on NVIDIA, has not been checked.
+:::
 
 ## Converting a float to a half (`legacyF32ToF16`)
 

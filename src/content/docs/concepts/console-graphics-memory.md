@@ -1,0 +1,71 @@
+---
+title: Graphics memory on the console (Xbox Series)
+description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB, a pool of 64 KiB physical pages for its textures, and how many textures it keeps."
+sources:
+  - title: "Windows documentation: memory protection constants"
+    url: https://learn.microsoft.com/en-us/windows/win32/memory/memory-protection-constants
+    note: PAGE_READWRITE (0x04) and PAGE_WRITECOMBINE (0x400)
+  - title: "Windows documentation: VirtualAlloc"
+    url: https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc
+    note: MEM_COMMIT (0x1000), MEM_RESERVE (0x2000), MEM_PHYSICAL (0x400000) and MEM_LARGE_PAGES (0x20000000)
+  - title: XCL (kernelx.rs)
+    url: https://github.com/xcl-dev/xcl/blob/86e86fcb33f94fa5d0c809d9b50af7b84bf49cce/crates/xcl/src/hle/kernelx.rs
+    note: an Xbox Series compatibility layer; the console's PAGE_GRAPHICS_* protection bits and its 64 KiB page flag
+---
+
+On the Xbox Series consoles the CPU and the GPU share one memory, so a title does not upload its buffers and textures
+to the GPU; it places them in memory the GPU can read. :inferred It gets that memory in two ways. It commits heaps with
+`VirtualAlloc`, with a page protection that adds console-only GPU-access bits to the Windows ones. It also allocates
+physical pages of 64 KiB with `AllocateTitlePhysicalPages` and maps them with `MapTitlePhysicalPages` into address
+ranges it has reserved. :sourced[XCL]
+
+| Bits | Meaning | Confidence |
+|---|---|---|
+| Protection `0x04`, `0x400` | `PAGE_READWRITE`, `PAGE_WRITECOMBINE` | :sourced[Windows documentation] |
+| Protection `0x1000` to `0x40000` | the console's GPU-access protections, from `PAGE_GRAPHICS_READONLY` (`0x1000`) to `PAGE_GRAPHICS_NOCACHE` (`0x40000`), among them read-write (`0x2000`) and coherent (`0x20000`) | :sourced[XCL] |
+| Protection `0x800` | `PAGE_GRAPHICS_NOACCESS`: no GPU access | :sourced[XCL] |
+| Allocation type `0x1000`, `0x2000` | `MEM_COMMIT`, `MEM_RESERVE` | :sourced[Windows documentation] |
+| Allocation type `0x20000000`, `0x400000` | `MEM_LARGE_PAGES`, `MEM_PHYSICAL` | :sourced[Windows documentation] |
+| Allocation type `0x20400000` | both together, which the console reads as its 64 KiB pages | :sourced[XCL] |
+
+This page records what one title does. The evidence is its memory calls over the first two minutes or so of a few
+launches, traced at the calls: every measured statement is observed, none proven.
+
+## The GPU heaps
+
+The title commits about 4.6 GB of heaps with a GPU-accessible protection. :observed[one launch] Two of them are
+write-combined, and they are all the write-combined memory it commits:
+
+| Size | Allocation type | Protection | Confidence |
+|---|---|---|---|
+| `0x89700000` (2,199 MiB) | `0x20003000` | `0x2404` | :observed[two launches] |
+| `0x10000` (64 KiB) | `0x20401000` | `0x42404` | :observed[two launches] |
+
+Together they come to 2,305,884,160 bytes, the whole of the write-combined memory the title commits in a launch.
+:observed[two launches] Both protections add GPU read-write (`0x2000`) to a write-combined read-write page; the small
+one also carries `0x40000`, `PAGE_GRAPHICS_NOCACHE`. :sourced[XCL] Write-combined memory suits data the CPU writes
+in order and never reads back, which fits a large heap of GPU data that the CPU fills. :inferred
+
+The other GPU heaps are not write-combined: heaps of 596, 33 and 19 MB, for instance, carry protection `0x22004` (GPU coherent
+and read-write) or `0x2004`. :observed[one launch]
+
+## Textures and the physical-page pool
+
+The title's textures stream into a pool of 99,776 physical pages of 64 KiB, 6,236 MiB in all, which it maps into the
+address space of its textures as their data arrives. :observed[one launch]
+
+It creates texture objects at addresses in its memory and rarely releases them: 82,812 textures were placed in the
+first 92 seconds of a launch, and 76,293 of them were still alive at the end of that time. :observed[one launch]
+At that moment the views its shaders read textures through cover 18.5 billion texels, while the full mip chains of
+its live textures hold 43.4 billion. :observed[one moment of one launch] The views thus start below levels that are
+not loaded, and a texture's unloaded levels need no memory behind them. :inferred
+
+Depth textures of different shapes are placed at one address: a 768 × 768 texture of 6 slices, then a 2048 × 2048
+one, at the same place. :observed[one launch] The two are shadow maps sharing memory, the six-slice one for a point
+light. :inferred
+
+:::open[What do the other bits of the heap protections and allocation types mean?]
+The meanings above come from an outside project's reading of the console's flags, not from a console document. Why
+the 64 KiB heap is committed with `MEM_PHYSICAL` and no `MEM_RESERVE`, and what the large heap holds, has not been
+established.
+:::

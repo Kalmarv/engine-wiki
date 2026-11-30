@@ -82,6 +82,14 @@ Decoded as RDNA 2, the programs read as follows:
 The NSA address form is not part of GCN, and the ray-intersection instruction arrived with RDNA 2, so the console code
 is RDNA 2, the architecture of the Xbox Series GPU. :inferred
 
+The pack also holds 9,282 mesh shaders as console code, and they all have one shape:
+
+| What | Where | Confidence |
+|---|---|---|
+| Thread groups of 128 threads, run as 64-lane waves (wave64), two waves a group | every mesh program of the pack | :proven[9,282 mesh programs] |
+| At most 128 vertices and 128 primitives a group, as the program's pipeline-state record (PSV0) declares | every mesh program of the pack | :proven[9,282 mesh programs] |
+| Group-shared memory (LDS) used by 5 of the 9,282; none of the 575 distinct mesh shaders the title's pipelines used in play | every instruction of every mesh program, decoded as RDNA 2; the pipelines of the title's recorded play | :proven[9,282 mesh programs] for the pack, :observed[the recorded play] for the 575 |
+
 ## The graphics entry
 
 ```layout

@@ -112,13 +112,39 @@ Direct3D 12 ray tracing. :inferred
 
 | Program | Traversal loops | Confidence |
 |---|---|---|
-| `indirect_light_probes:CS_Primary_GatherVBuffer_WithFar` | 8; one of them, of 32 blocks, keeps the nearest translucent hit distance beside the nearest hit | :observed |
-| `indirect_diffuse_lighting:CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar` | 5 | :observed |
+| `indirect_light_probes:CS_Primary_GatherVBuffer_WithFar` | 8; one of them, of 32 blocks, is a back-face loop (below) | :observed |
+| `indirect_diffuse_lighting:CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar` | 5; one of them, of 32 blocks, is a back-face loop | :observed |
 | `sr_tracing:CS_RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar` | 7, with an image read inside the loop | :observed |
 
-The image read inside the `sr_tracing` loops is an alpha test of the candidate triangle. :inferred Some loops fold a
-constant ray flag that treats every triangle as non-opaque, so each candidate goes through the loop's own any-hit
-code. :observed[the 32-block loops]
+The image read inside the `sr_tracing` loops is an alpha test of the candidate triangle. :inferred
+
+### Back-face loops
+
+The 32-block loops of the probe programs (`CS_Primary_GatherVBuffer*`, `CS_IrradianceCache_GatherVBuffer*` and
+`CS_ScreenProbes_TraceRays_*`) fold their ray flags to a constant: `v_and_or_b32 f, x, 3, 8` of an `x` that a
+`v_mul_i32_i24 x, 0, y` sets to 0. :observed[the 32-block loops of the shader pack] Their opacity test thus reads
+`(dword at 48 & 1) | 2`, which is never 1, so every triangle is non-opaque and goes through the loop's own any-hit
+step, and no face is culled. :observed[the same loops] On PC the same flags are `FORCE_NON_OPAQUE` with no cull flag.
+:inferred 10 programs of the shader pack hold such a loop: 4 probe gathers and 6 screen-probe traces.
+:observed[a check of every traversal loop of the shader pack]
+
+| Step | What the loop does | Confidence |
+|---|---|---|
+| Entry | the ray's maximum distance is 10000.0 (`0x461C4000`), a second "nearest front face" distance starts equal to it, the committed node address is 0 | :observed |
+| Instance test | an instance passes when any of bits 24–31 of its mask word is set (`v_cmp_lt_u32 0xFFFFFF, w`): instance mask `0xFF` | :observed |
+| Hit kind | `0xFE` when the reciprocal of the intersection's denominator is above 0, else `0xFF`, then flipped by the instance's counter-clockwise flag | :observed |
+| Hit of kind `0xFE` | lowers only the nearest-front-face distance (`v_min_f32`); the walk goes on with the same maximum distance | :observed |
+| Hit of kind `0xFF` | is committed: the maximum distance takes its distance and a register its node address | :observed |
+| Iteration cap | a counter of the walk's steps; at the cap the loop ends and a flag is set to -1 (0 otherwise) | :observed |
+| After the loop | only the maximum distance, the nearest-front-face distance, the cap flag and the committed node address are read, the address only as `!= 0` and `& 4` (the committed status) | :observed |
+
+The table holds for the 32-block loops of the 10 programs. :observed[those loops] With no instance, primitive or
+barycentrics of the hit read, the walk answers only how far the nearest back face is and how near a front face came.
+:inferred Taking `0xFE` as the front
+face, as Direct3D 12 does, such a walk tells whether a probe's ray leaves through a back face, that is whether the probe
+sits inside geometry. :inferred Since the maximum distance shrinks only on back faces, a front face beyond the final
+back face lowers the front distance when the walk reaches it before that back face, so that value depends on the order
+of the walk when no front face lies nearer. :inferred
 
 ## The nodes
 
@@ -156,6 +182,15 @@ flags word of the walk whose bits 4 and 5 are folded to constants in some loops,
 
 The library also carries programs for partitioned top levels (names beginning `PT_`) and an instance-splitting pass
 (`SplitInstances`). :observed[the library's compute programs]
+
+:::open[Is kind 0xFE the front face of the console's walk?]
+The back-face loops take `0xFE` when the reciprocal of the denominator is positive, flipped by the instance's
+counter-clockwise flag. That this is the front face in the sense of Direct3D 12 (clockwise triangles facing the ray)
+is reasoned from the kind's value, not checked against a known mesh. The `sr_tracing` program
+`CS_RaytraceVBuffer_*` has a 32-block loop of the same shape, in which a ray-direction register is also read after the
+loop on a path that the lane masks appear never to take; whether it leaves more than the probe loops has not been
+settled.
+:::
 
 :::open[Do the title's non-opaque triangles matter to its shadow rays?]
 The visibility loops' code has not been read for an alpha test or for the opacity flags of the geometry. Whether the

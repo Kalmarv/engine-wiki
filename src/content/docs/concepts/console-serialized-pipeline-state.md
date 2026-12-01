@@ -1,6 +1,6 @@
 ---
 title: Console serialized pipeline state (D3D12.X)
-description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, and the RDNA 2 code of its shader pack."
+description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code."
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -100,8 +100,8 @@ fields:
   - {at: 0, size: 8, type: u64, name: unknown_0, level: unknown, note: "a pointer-sized value, one of six over 186 entries; rewritten later in 31 of the 103 entries read again"}
   - {at: 8, size: 8, type: ptr, name: state, level: observed, note: "a blob of 380, 388, 396, 464, 472 or 480 bytes (388 in 116 of 186 entries) that begins with 0x4005D808 or 0x4005D800, then the dword 4; shared between entries (135 distinct blobs for 186 entries)"}
   - {at: 16, size: 8, type: u64, name: state_size, level: observed}
-  - {at: 24, size: 8, type: ptr, name: input_layout, level: observed, note: "a blob of 80, 120, 152, 156 or 188 bytes, one per entry; from byte 0x50 it holds the vertex input semantic names (POSITION, COLOR, TEXCOORD); the 80-byte form holds none"}
-  - {at: 32, size: 8, type: u64, name: input_layout_size, level: observed}
+  - {at: 24, size: 8, type: ptr, name: pipeline_desc, level: observed, note: "a blob of 80, 120, 152, 156 or 188 bytes, one per entry: the render-target and depth formats, the topology type, the sample mask and count, and from byte 0x50 the vertex input layout (POSITION, COLOR, TEXCOORD); the 80-byte form has no input layout. See the pipeline description blob below"}
+  - {at: 32, size: 8, type: u64, name: pipeline_desc_size, level: observed}
   - {at: 40, size: 8, type: ptr, name: stage1_code, level: observed, note: "zero in 16 of 186 entries; a code blob is shared between pipelines (122 distinct for 170 entries)"}
   - {at: 48, size: 8, type: u64, name: stage1_code_size, level: observed, note: "up to 35,072"}
   - {at: 56, size: 8, type: ptr, name: stage1_metadata, level: observed, note: "begins with the dword 0x00000002"}
@@ -135,18 +135,171 @@ pair supports that reading. :inferred
 
 The graphics code blobs begin with the same `0xD580xxxx` dword as the compute ones. :observed[every code blob of 50 calls]
 
-## What the entries do not contain
+The baked cache in the shader pack (below) shows which stage each pair holds: the first is the pixel shader, the second
+the vertex shader and the third the mesh shader. :observed[every graphics record of the cache] The counts of the
+launch agree: the cache has 21 more records with a pixel shader and 21 more with a vertex shader than the launch
+restored, and as many with a mesh shader. :observed[one launch]
+
+## The cache in the shader pack
+
+The entries come from a pipeline cache baked into the title's shader pack, `shaders.rpf` (392.6 MB). The pack holds
+two shader dictionaries (magic `SGD5`) from byte `0x9000` to `0x10579000`, of 258.5 MB and 3.0 MB, with the title's
+26,503 shaders as raw-deflate Direct3D shader containers and its effect, technique and pass tables. The cache follows,
+from `0x10579000` to `0x1889F94B`. :observed[the whole pack] No other archive of the install that was scanned holds
+either. :observed[three archives scanned as raw bytes]
+
+The cache is 4,205 zlib streams laid end to end, each separated from the next by up to 16 zero bytes. Every stream
+inflates to 65,536 bytes except the last (27,436), for 275,540,780 bytes in all. :proven[the whole cache] Those bytes
+are a 128-byte header, a table of graphics records, the smaller tables of compute records and blob entries, and two
+blob areas, and the sizes the header gives add up to the inflated length exactly. :proven[the whole cache]
+
+```layout
+title: Shader pack pipeline cache header
+size: 128
+note: Little-endian; at the start of the inflated cache.
+fields:
+  - {at: 0, size: 4, type: "char[4]", name: magic, value: "PS\\0\\x09", level: observed}
+  - {at: 4, size: 32, type: "char[]", name: build_string, level: unknown, note: "\"0x65F41EDD\", NUL-padded"}
+  - {at: 36, size: 36, type: "char[]", name: version_string, level: unknown, note: "\"930.048.020\", NUL-padded"}
+  - {at: 72, size: 8, type: u64, name: unknown_72, level: unknown, note: "a hash-like value"}
+  - {at: 80, size: 4, type: u32, name: graphics_count, level: observed, value: "25471"}
+  - {at: 84, size: 4, type: u32, name: compute_count, level: observed, value: "2693"}
+  - {at: 88, size: 4, type: u32, name: blob_count, level: observed, value: "54576", note: "state, pipeline description and metadata blobs"}
+  - {at: 92, size: 4, type: u32, name: code_count, level: observed, value: "21522"}
+  - {at: 96, size: 4, type: u32, name: blob_area_size, level: observed, value: "31120020"}
+  - {at: 100, size: 4, type: u32, name: code_area_size, level: observed, value: "240894464"}
+  - {at: 104, size: 24, type: "u32[6]", name: reserved, level: unknown, note: "zero"}
+```
+
+The two strings read like a build identifier and a driver or compiler version. :inferred
+
+The graphics records start at byte `0x80`, 112 bytes each. A record names its blobs by index, not by pointer: the state,
+pipeline description and metadata blobs share one index space and the code blobs have another.
+:observed[every graphics record of the cache]
+
+```layout
+title: Shader pack graphics record
+size: 112
+note: Little-endian. A launch expands each record into a 352-byte graphics entry.
+fields:
+  - {at: 0, size: 8, type: u64, name: hash, level: unknown, note: "a hash-like value, nonzero in every record"}
+  - {at: 8, size: 4, type: u32, name: state_index, level: observed, note: "the register-state blob (the entry's state)"}
+  - {at: 12, size: 4, type: u32, name: pipeline_desc_index, level: observed, note: "the pipeline description blob (the entry's pipeline_desc)"}
+  - {at: 16, size: 40, type: "u64[5]", name: hashes, level: unknown, note: "nonzero in every record"}
+  - {at: 56, size: 56, type: "u32[7][2]", name: stages, level: observed, note: "seven pairs of code index and metadata index; 0xFFFFFFFF in both for an absent stage. Present in 24,111, 13,409, 12,062, 0, 0, 0 and 2 records"}
+```
+
+The 25,471 graphics records are 13,409 vertex-shader and 12,062 mesh-shader pipelines; 24,111 have a pixel shader and
+1,360 have none (depth only). :observed[every graphics record of the cache] The 673,416 bytes between the graphics
+table and the blob areas are exactly 24 bytes per compute record and 8 bytes per blob and per code blob.
+:proven[the whole cache] That they are a compute table and two blob-entry tables, in that order, is read from the sizes
+alone. :inferred The larger area, 240,894,464 bytes, holds the code. :inferred
+
+The cache has four more compute records (2,693) than the launch restored (2,689), and 21 more graphics records (25,471)
+than its 25,450. :observed[one launch] The missing ones match in number the records whose stage digests are not in the
+dictionaries (see below), which fits a title that restores only the records whose shaders it finds there. :inferred
+
+### The pipeline description blob
+
+The blob an entry points to at byte 24 states the pipeline's output formats and input layout as Direct3D 12 values.
+It is 80 bytes when there is no input layout, and 120 to 340 bytes with one. :observed[every graphics record of the cache]
+
+```layout
+title: Pipeline description blob
+size: variable
+note: Little-endian. Formats are DXGI_FORMAT values.
+fields:
+  - {at: 0, size: 4, type: u32, name: hash, level: unknown, note: "a hash-like value, one per blob"}
+  - {at: 4, size: 4, type: u32, name: unknown_4, level: unknown, note: "0x1000 in the records read"}
+  - {at: 8, size: 4, type: u32, name: unknown_8, level: unknown, note: "0 in the records read"}
+  - {at: 12, size: 4, type: u32, name: has_input_layout, level: inferred, note: "1 when an input layout follows, 0 otherwise"}
+  - {at: 16, size: 8, type: "u8[8]", name: rtv_formats, level: observed, note: "one format per render target, 0 for none"}
+  - {at: 24, size: 4, type: u32, name: unknown_24, level: unknown, note: "0 in the records read"}
+  - {at: 28, size: 4, type: u32, name: sample_mask, level: observed, note: "0xFFFFFFFF"}
+  - {at: 32, size: 4, type: u32, name: unknown_32, level: unknown, note: "0 in the records read"}
+  - {at: 36, size: 1, type: u8, name: dsv_format, level: observed, note: "0 for none, 20 (D32_FLOAT_S8X24_UINT), 55 (D16_UNORM) and others"}
+  - {at: 37, size: 1, type: u8, name: render_target_count, level: observed}
+  - {at: 38, size: 1, type: u8, name: topology_type, level: observed, note: "3 (triangles) for most; 19 in some"}
+  - {at: 39, size: 1, type: u8, name: unknown_39, level: unknown, note: "0"}
+  - {at: 40, size: 4, type: u32, name: sample_count, level: observed, note: "1"}
+  - {at: 44, size: 36, type: "u32[9]", name: unknown_44, level: unknown, note: "mostly zero; the dword at 56 varies between blobs and the one at 60 is 12"}
+  - {at: 80, size: "rest", type: "bytes", name: input_layout, level: observed, note: "the input elements, each with its semantic name as a string (POSITION, COLOR, TEXCOORD)"}
+```
+
+The blob of every graphics record parses this way to its end, and the formats, topology, sample settings and input
+layout agree with the pipelines the title creates itself in 1,679 of the 1,695 recorded in one session of play.
+:observed[every graphics record; the pipelines of one session of play] The byte positions were read off five records
+matched to those pipelines. :observed[five records]
+
+### The state blob
+
+The state blob is the pipeline's fixed-function state as RDNA 2 register values. The low 16 bits of the dword at byte 40,
+less `0xBC`, give where the register block starts: byte `0x60` in a vertex-shader pipeline, `0xB4` in a mesh-shader one.
+From there the blend controls (`CB_BLENDn_CONTROL`), the target and shader write masks (`CB_TARGET_MASK` at `+0x6C`,
+`CB_SHADER_MASK` at `+0x18`), the stencil control and masks (`DB_STENCIL_CONTROL` at `+0x5C`, `DB_STENCILREFMASK` and
+its back-face twin at `+0x60` and `+0x64`) and the rasterizer mode (`PA_SU_SC_MODE_CNTL`) decode back to Direct3D 12
+blend, rasterizer, depth-bias and depth-stencil state. :observed[every graphics record, checked against one session of play]
+Decoded so, the cache's blend, rasterizer and depth-stencil state equals that of the title's own pipeline for 1,165 of
+the 1,695 recorded in play (91% of the vertex-shader pipelines, 56% of the mesh-shader ones); every remaining
+difference is a state the cache has no record for (below), not a decoding error. :observed[one session of play]
+
+### Shaders outside the dictionaries
+
+The executable itself holds 10 uncompressed shader containers in its data: the engine's built-in clear shaders,
+`VS_Clear` and nine `PS_Clear` variants. 15 of the cache's graphics records use them. :observed[the executable; every
+graphics record of the cache] The stage digests of the six other records are found neither in the dictionaries nor in the executable.
+:observed[every graphics record of the cache]
+
+### Pipelines the cache does not hold
+
+The title also creates pipelines the cache has no record for, through the ordinary creation calls:
+:observed[one session of play]
+
+| Pipelines | What the cache lacks | Confidence |
+|---|---|---|
+| Cascaded shadow maps | The cache holds the cascade pipelines only with the bias of a 1024-texel map, and few of them (746, 80, 19 and 6 for cascades 0 to 3); the title creates the others when it draws | :observed[every graphics record; one session of play] |
+| Deferred G-buffer passes | A depth-stencil state with stencil write mask `0x4F`, which no record has | :observed[every graphics record; one session of play] |
+| Two-sided and mirrored materials, vehicles | Other cull modes than the record's | :observed[one session of play] |
+| Interface, post-processing and blit passes | Other render-target or depth formats | :observed[one session of play] |
+
+The cascade depth bias depends on the shadow-map resolution. The executable holds a slope-scaled bias and a bias clamp
+per cascade, and scales both by 1024 divided by the shadow-map resolution, so a 2048-texel map gets half of them:
+:observed[the executable's code and tables; the pipelines of play at two resolutions]
+
+| Cascade | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| Slope-scaled bias | 1.8125 | 2.084375 | 2.265625 | 2.265625 |
+| Bias clamp | 0.003 | 0.00225 | 0.003 | 0.00375 |
+
+The pipelines of play carry exactly these values at a scale of 1 and of 0.5. :observed[one session of play] The cascade
+pipelines draw with depth clipping off, the `LESS` comparison and a `D16_UNORM` depth target; the cache's records for
+the same shaders are at a scale of 1 or are the local-light shadow form (depth clipping on, `LESS_EQUAL`, no bias).
+:observed[one session of play] The cache was thus baked at one shadow-map resolution, 1024 texels. :inferred
+
+The G-buffer depth-stencil state is built in the executable rather than read from data: depth test and write on with
+`GREATER_EQUAL`, stencil on with read mask `0xFF`, write mask `0x4F`, and `REPLACE` on pass with `ALWAYS`.
+:observed[the executable's code; one session of play] The `GREATER_EQUAL` test means the G-buffer passes use reversed
+depth. :inferred
+
+## How an entry finds its shader
 
 No 8-byte word of an entry and no FNV-1a 64 hash of a blob an entry points to equals the FNV-1a 64 hash of any of the
-title's PC Direct3D shader containers. :observed[one title, every entry of one launch] Nor does the 16-byte digest
-of any of the 6,132 PC containers the title builds pipelines from appear in the first 50 entries of either kind or
-in the blobs of up to 1 KiB they point to. :observed[50 compute and 50 graphics entries] Mapping an entry to the PC
-build's shaders therefore needs the console code or register state decoded, not a lookup.
+title's Direct3D shader containers. :observed[one title, every entry of one launch] Nor does the container digest
+(bytes 4 to 20 of a container) of any of the 6,132 containers the title builds pipelines from appear in the first 50
+entries of either kind or in the blobs of up to 1 KiB they point to. :observed[50 compute and 50 graphics entries]
 
-:::open[What do the header, state and metadata blobs encode?]
-The 28-byte compute header and the graphics state blob begin with `0x4005xxxx` dwords and are shared between entries,
-which fits GPU register state; the metadata blobs hold what look like fixed-size binding records after a small header.
-Neither has been decoded.
+Each stage's metadata blob carries the shader's `HASH` part digest instead: a record tagged `0x43` in the blob holds
+the 16 bytes that follow the flags word in the `HASH` part of the shader's container (see
+[Direct3D shader containers](/concepts/d3d-shader-containers/)). The tag sits on a 4-byte boundary and the record ends
+in zero padding; a search for the byte `0x43` that ignores the alignment misfires when a digest ends in that byte.
+:observed[every record of the cache] Looked up in the dictionaries, the digests resolve 25,450 of the 25,471 graphics
+records and 2,689 of the 2,693 compute records to their shaders. :observed[every record of the cache] The 26,503
+shaders of the dictionaries have 25,321 distinct `HASH` digests. :observed[the whole pack]
+
+:::open[What do the compute header and the rest of the metadata blobs encode?]
+The 28-byte compute header begins with a `0x4005xxxx` dword like the graphics state blob, which is register state, and
+is shared between entries. The metadata blobs hold what look like fixed-size binding records after a small header,
+among them the `0x43` record with the shader digest. The rest of neither has been decoded.
 :::
 
 :::open[What are the pointers and the tail words?]

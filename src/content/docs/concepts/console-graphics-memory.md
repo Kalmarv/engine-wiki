@@ -49,6 +49,12 @@ Together they come to 2,305,884,160 bytes, the whole of the write-combined memor
 one also carries `0x40000`, `PAGE_GRAPHICS_NOCACHE`. :sourced[XCL] Write-combined memory suits data the CPU writes
 in order and never reads back, which fits a large heap of GPU data that the CPU fills. :inferred
 
+The title's CPU does read part of the large heap back while it starts. With the heap's first 1,024 MiB placed in
+memory the CPU can only read uncached, the time from launch to the first presented frame grows by about 46.5 s;
+with only the part from 1,172 MiB up placed there, it stays at 3.2 to 3.5 s. :observed[a few launches, run on PC]
+The reads thus fall in the lower part of the heap, and the upper part is not read back measurably at start.
+:inferred
+
 The other GPU heaps are not write-combined: heaps of 596, 33 and 19 MB, for instance, carry protection `0x22004` (GPU coherent
 and read-write) or `0x2004`. :observed[one launch]
 

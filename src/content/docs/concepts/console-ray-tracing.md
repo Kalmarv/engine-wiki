@@ -47,6 +47,11 @@ logged in one trace, the other 184 with format 57, `R16_UINT`. :observed[one 300
 only the typed formats of PC Direct3D 12 (`R16_UINT`, `R32_UINT`) thus refuses most of the title's geometry unless
 format 53 is read as 16-bit indices. :inferred
 
+Each top-level build gives its instances as one contiguous array of instance descriptions
+(`D3D12_ELEMENTS_LAYOUT_ARRAY`), never as an array of pointers to them: over 53 seconds in the world, 113 batched build
+calls built 1,472 structures and 83 rehydrate calls restored 1,250, 2,637 bottom levels and 85 top levels in all, and
+all 85 top levels, 74,120 instances between them, used the array layout. :observed[53 seconds of one run]
+
 Where the buffers lie in the title's address space:
 
 | Buffers | Where | Confidence |

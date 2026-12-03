@@ -82,6 +82,19 @@ Decoded as RDNA 2, the programs read as follows:
 The NSA address form is not part of GCN, and the ray-intersection instruction arrived with RDNA 2, so the console code
 is RDNA 2, the architecture of the Xbox Series GPU. :inferred
 
+A program begins with two `v_nop` instructions in the 12-byte form (the VOP3 encoding followed by a 32-bit literal), at
+bytes `0x00` and `0x0C`; the `0xD580xxxx` dword every code blob starts with is the first word of the first one. The
+other bits of each and their literals differ from program to program (`v_nop ; lit 0x963C7A48`, then
+`v_nop ; lit 0x904F2830`, in one vertex program). :observed[three vertex programs, decoded as RDNA 2] The two do
+nothing when run, so the 24 bytes are a per-program marker such as a hash. :inferred
+
+Many vertex programs then call a subroutine before anything else: in 338 programs the title created in one run, every
+one listed a vertex program, the instruction at byte `0x18` is `s_swappc_b64 s[4:5], s[4:5]`, which jumps to the
+address passed in `s[4:5]` and leaves the return address there.
+:observed[the programs the title created in one run, 1,164 of them vertex programs] Other vertex programs have
+`s_inst_prefetch` there instead. :observed[two vertex programs] The called code is a separate fetch shader that loads the vertex inputs, the way AMD
+hardware runs a vertex shader's input fetch. :inferred
+
 The pack also holds 9,282 mesh shaders as console code, and they all have one shape:
 
 | What | Where | Confidence |

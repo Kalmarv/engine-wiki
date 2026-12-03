@@ -11,6 +11,9 @@ sources:
   - title: XCL (kernelx.rs)
     url: https://github.com/xcl-dev/xcl/blob/86e86fcb33f94fa5d0c809d9b50af7b84bf49cce/crates/xcl/src/hle/kernelx.rs
     note: an Xbox Series compatibility layer; the console's PAGE_GRAPHICS_* protection bits and its 64 KiB page flag
+  - title: "XCL #3653"
+    url: https://github.com/xcl-dev/xcl/pull/3653
+    note: a review of this change reports the 16 GiB reservation a title makes when run as a Series S
 ---
 
 On the Xbox Series consoles the CPU and the GPU share one memory, so a title does not upload its buffers and textures
@@ -63,6 +66,14 @@ not loaded, and a texture's unloaded levels need no memory behind them. :inferre
 Depth textures of different shapes are placed at one address: a 768 × 768 texture of 6 slices, then a 2048 × 2048
 one, at the same place. :observed[one launch] The two are shadow maps sharing memory, the six-slice one for a point
 light. :inferred
+
+## On Series S
+
+A title launched as a Series S, with 8,192 MiB of title memory, reserves a 16 GiB range with
+`VirtualAlloc(NULL, 0x400000000, 0x20402000, 0x04)`: `MEM_RESERVE` with the 64 KiB page flags (`0x20400000`) and a
+plain `PAGE_READWRITE` protection, with no GPU-access bits and nothing committed. :sourced[XCL #3653] The range is
+twice the title memory, so it is address space only; it is the kind of reserved range the title later maps its
+physical pages into. :inferred
 
 :::open[What do the other bits of the heap protections and allocation types mean?]
 The meanings above come from an outside project's reading of the console's flags, not from a console document. Why

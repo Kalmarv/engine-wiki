@@ -24,6 +24,12 @@ thousands of `Barrier` calls and 15 legacy `ResourceBarrier` calls, all 15 from 
 The textures it moves this way include depth buffers that it moves into the unordered-access layout, so that shaders
 can write them. :sourced[XCL]
 
+Between shader writes to unordered-access resources, the title uses the extended command list's own UAV barrier
+call, and it uses it often. In one run counted from launch, it made 20,617 of these calls in its first 82 seconds,
+up to the first stretch in the world. :observed[one run] It makes them on the loading screens as well. There it
+presents 60 frames a second with three draws a frame and no dispatches, and it makes five UAV barrier calls a frame.
+:observed[one run, 6 to 12 s after launch]
+
 A layout says how a texture is held; the access bits only say which uses the title makes of it there. A barrier to
 the undefined layout means the title no longer needs what the texture holds. :sourced[Direct3D 12 enhanced barriers specification]
 

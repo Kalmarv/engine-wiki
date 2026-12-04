@@ -19,6 +19,7 @@ the synchronisation and access bits for the work on either side. :sourced[Direct
 ## Which call a console title uses
 
 On the extended (D3D12.X) command list, `Barrier(groups)` is at vtable slot 146. :sourced[XCL]
+(How a title writes into that command list without calling it is on [command lists on the console](/concepts/console-command-lists/).)
 A title that uses layouts makes all its texture transitions through that call: one frame of a retail title held
 thousands of `Barrier` calls and 15 legacy `ResourceBarrier` calls, all 15 from its upscaler. :sourced[XCL]
 The textures it moves this way include depth buffers that it moves into the unordered-access layout, so that shaders

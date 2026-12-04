@@ -1,6 +1,13 @@
 ---
 title: Console serialized pipeline state (D3D12.X)
 description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code."
+sources:
+  - title: LLVM AMDGPU usage
+    url: https://llvm.org/docs/AMDGPUUsage.html
+    note: the COMPUTE_PGM_RSRC2 bit layout, with the LDS size in bits 23 to 15
+  - title: "HLSL documentation: variable syntax"
+    url: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-variable-syntax
+    note: the 32 KB limit on a compute shader's groupshared variables
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -95,6 +102,40 @@ address passed in `s[4:5]` and leaves the return address there.
 `s_inst_prefetch` there instead. :observed[two vertex programs] The called code is a separate fetch shader that loads the vertex inputs, the way AMD
 hardware runs a vertex shader's input fetch. :inferred
 
+#### Where a container keeps the console code
+
+The console code travels inside the title's Direct3D shader containers. The container's `DXIL` part holds the marker
+`XBCH`, and a zlib stream that starts shortly after it inflates to a block of hardware-stage descriptors, the first at
+byte `0x100`. Read that way, each of the 2,734 distinct compute shaders recorded from the title's pipeline creation
+gives a descriptor for hardware stage 6, the compute stage. :observed[2,734 compute shaders]
+
+```layout
+title: Console hardware-stage descriptor (compute)
+size: variable
+note: Little-endian; in the inflated block after the XBCH marker. Only the fields below have been read.
+fields:
+  - {at: 0, size: 1, type: u8, name: hw_stage, level: observed, note: "6 for a compute program"}
+  - {at: 4, size: 4, type: u32, name: unknown_4, level: unknown, value: "0xC0", note: "0xC0 in every descriptor of the 2,734"}
+  - {at: 56, size: 4, type: u32, name: compute_pgm_rsrc2, level: observed, note: "COMPUTE_PGM_RSRC2; bits 23 to 15 are the LDS size in 512-byte units"}
+  - {at: 60, size: 12, type: "u32[3]", name: group_size, level: inferred, note: "32 × 1 × 1, 8 × 8 × 1, 8 × 4 × 1 and 4 × 16 × 1 among six descriptors read in full"}
+  - {at: 80, size: "code size", type: "u32[]", name: code, level: observed, note: "the program, starting with its two 12-byte v_nop markers"}
+```
+
+In the six compute descriptors read in full, the program's code starts at byte `0x50`, with the two `v_nop` markers
+above. :observed[six descriptors] Word 14 (byte `0x38`) is the program's `COMPUTE_PGM_RSRC2` register value, whose
+bits 23 to 15 give the group-shared memory (LDS) a group allocates, in 512-byte units. :sourced[LLVM AMDGPU usage]
+The field agrees with the code: the 497 compute shaders whose RDNA 2 code has LDS instructions are exactly those with a
+nonzero size. :observed[2,734 compute shaders]
+
+| LDS a group allocates | Compute shaders | Confidence |
+|---|---|---|
+| None | 2,237 | :observed[2,734 compute shaders] |
+| 512 bytes to 16 KiB (512 bytes the most common, in 169) | 463 | :observed[2,734 compute shaders] |
+| More than 16 KiB, up to 32 KiB | 34 | :observed[2,734 compute shaders] |
+
+None allocates more than 32 KiB, the most Direct3D 12 allows a compute shader's group-shared variables.
+:sourced[HLSL documentation]
+
 The pack also holds 9,282 mesh shaders as console code, and they all have one shape:
 
 | What | Where | Confidence |
@@ -102,6 +143,7 @@ The pack also holds 9,282 mesh shaders as console code, and they all have one sh
 | Thread groups of 128 threads, run as 64-lane waves (wave64), two waves a group | every mesh program of the pack | :proven[9,282 mesh programs] |
 | At most 128 vertices and 128 primitives a group, as the program's pipeline-state record (PSV0) declares | every mesh program of the pack | :proven[9,282 mesh programs] |
 | Group-shared memory (LDS) used by 5 of the 9,282; none of the 575 distinct mesh shaders the title's pipelines used in play | every instruction of every mesh program, decoded as RDNA 2; the pipelines of the title's recorded play | :proven[9,282 mesh programs] for the pack, :observed[the recorded play] for the 575 |
+| 5 of the 6,339 distinct mesh shaders of the title's recorded graphics pipelines have LDS instructions, at constant offsets of 544 bytes at most | every instruction of those mesh shaders, decoded as RDNA 2 | :observed[6,339 mesh shaders] |
 
 ## The graphics entry
 

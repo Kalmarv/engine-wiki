@@ -150,6 +150,17 @@ nonzero size. :observed[2,734 compute shaders]
 None allocates more than 32 KiB, the most Direct3D 12 allows a compute shader's group-shared variables.
 :sourced[HLSL documentation]
 
+The same 2,734 compute shaders split by wave size and thread-group size as follows:
+
+| What | Compute shaders | Confidence |
+|---|---|---|
+| Run as 32-lane waves (wave32) | 1,573 | :observed[2,734 compute shaders] |
+| Run as 64-lane waves (wave64) | 1,161 | :observed[2,734 compute shaders] |
+| Thread groups of 32 to 1,024 threads, in 17 combinations of group size and wave size: 32, 64, 128, 256, 512 and 1,024 threads in both wave sizes; 96, 160 and 576 in wave32 only; 192 and 384 in wave64 only | 2,734 | :observed[2,734 compute shaders] |
+| Indexing vector registers relative to `M0` (`v_movrels_b32`, `v_movreld_b32`): 3 wave32 shaders and 13 wave64 shaders with groups of 64 or 1,024 threads | at least 16 | :observed[2,734 compute shaders] |
+
+Some 32-thread groups run as wave64, so half of each of their waves has no thread. :inferred
+
 The pack also holds 9,282 mesh shaders as console code, and they all have one shape:
 
 | What | Where | Confidence |

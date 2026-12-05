@@ -1,6 +1,6 @@
 ---
 title: Console serialized pipeline state (D3D12.X)
-description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code."
+description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code, including the registers a mesh program reads at entry."
 sources:
   - title: LLVM AMDGPU usage
     url: https://llvm.org/docs/AMDGPUUsage.html
@@ -8,6 +8,15 @@ sources:
   - title: "HLSL documentation: variable syntax"
     url: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-variable-syntax
     note: the 32 KB limit on a compute shader's groupshared variables
+  - title: "LLPC: NggPrimShader.cpp"
+    url: https://github.com/GPUOpen-Drivers/llpc/blob/40cb8d95ad8d6f7f1652e3fd47d39667594cce08/lgc/lowering/NggPrimShader.cpp#L817-L857
+    note: the NGG shader signature, eight system SGPRs before the user data
+  - title: "Mesa: ac_nir_lower_intrinsics_to_args.c and radv_shader_args.c"
+    url: https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/amd
+    note: the bits of the merged wave info SGPR and the VGPR inputs of a mesh shader on RDNA 2
+  - title: "Linux amdgpu: gc_10_3_0_sh_mask.h"
+    url: https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/include/asic_reg/gc/gc_10_3_0_sh_mask.h
+    note: the fields of SPI_SHADER_PGM_RSRC2_GS and of the graphics stages' user SGPR counts
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -114,15 +123,20 @@ title: Console hardware-stage descriptor (compute)
 size: variable
 note: Little-endian; in the inflated block after the XBCH marker. Only the fields below have been read.
 fields:
-  - {at: 0, size: 1, type: u8, name: hw_stage, level: observed, note: "6 for a compute program"}
+  - {at: 0, size: 1, type: u8, name: hw_stage, level: observed, note: "6 for a compute program, 7 for a mesh program"}
+  - {at: 1, size: 3, type: "u8[3]", name: unknown_1, level: unknown, note: "03 02 00 in every compute descriptor tallied (the first dword reads 0x00020306)"}
   - {at: 4, size: 4, type: u32, name: unknown_4, level: unknown, value: "0xC0", note: "0xC0 in every descriptor of the 2,734"}
+  - {at: 20, size: 4, type: u32, name: unknown_20, level: unknown, value: "1", note: "1 in every compute descriptor tallied"}
+  - {at: 40, size: 4, type: u32, name: unknown_40, level: unknown, value: "1", note: "1 in every compute descriptor tallied"}
   - {at: 56, size: 4, type: u32, name: compute_pgm_rsrc2, level: observed, note: "COMPUTE_PGM_RSRC2; bits 23 to 15 are the LDS size in 512-byte units"}
   - {at: 60, size: 12, type: "u32[3]", name: group_size, level: inferred, note: "32 × 1 × 1, 8 × 8 × 1, 8 × 4 × 1 and 4 × 16 × 1 among six descriptors read in full"}
   - {at: 80, size: "code size", type: "u32[]", name: code, level: observed, note: "the program, starting with its two 12-byte v_nop markers"}
 ```
 
 In the six compute descriptors read in full, the program's code starts at byte `0x50`, with the two `v_nop` markers
-above. :observed[six descriptors] Word 14 (byte `0x38`) is the program's `COMPUTE_PGM_RSRC2` register value, whose
+above. :observed[six descriptors] The third instruction, at code byte `0x18` (descriptor byte `0x68`), is
+`s_inst_prefetch 0x3` (`0xBFA00003`) in every one of the 2,732 compute descriptors whose leading words were tallied.
+:observed[2,732 compute descriptors] Word 14 (byte `0x38`) is the program's `COMPUTE_PGM_RSRC2` register value, whose
 bits 23 to 15 give the group-shared memory (LDS) a group allocates, in 512-byte units. :sourced[LLVM AMDGPU usage]
 The field agrees with the code: the 497 compute shaders whose RDNA 2 code has LDS instructions are exactly those with a
 nonzero size. :observed[2,734 compute shaders]
@@ -144,6 +158,61 @@ The pack also holds 9,282 mesh shaders as console code, and they all have one sh
 | At most 128 vertices and 128 primitives a group, as the program's pipeline-state record (PSV0) declares | every mesh program of the pack | :proven[9,282 mesh programs] |
 | Group-shared memory (LDS) used by 5 of the 9,282; none of the 575 distinct mesh shaders the title's pipelines used in play | every instruction of every mesh program, decoded as RDNA 2; the pipelines of the title's recorded play | :proven[9,282 mesh programs] for the pack, :observed[the recorded play] for the 575 |
 | 5 of the 6,339 distinct mesh shaders of the title's recorded graphics pipelines have LDS instructions, at constant offsets of 544 bytes at most | every instruction of those mesh shaders, decoded as RDNA 2 | :observed[6,339 mesh shaders] |
+
+#### What a mesh program reads when it starts
+
+A mesh program runs on the hardware's NGG geometry stage, and its console code takes its inputs in the registers of
+that stage, not of a compute program. The facts below come from the 6,685 mesh shaders (6,325 distinct) of the
+title's recorded graphics pipelines, decoded as RDNA 2 with every path through each program followed, so that a
+register counts as an input only when some path reads it before writing it. Every one of them has a single program and
+a single hardware-stage descriptor, for stage 7; none failed to decode. :observed[6,685 mesh shaders]
+
+**Root arguments sit eight registers higher than in the other stages.** The root layout recorded with the console code
+gives each root slot and the two descriptor-heap addresses a user-data dword. A pixel program reads dword *d* in
+`s[d]`; a mesh program reads it in `s[d + 8]`. In one pipeline whose mesh and pixel shaders have the same root
+dwords 8 to 16, the pixel shader reads its tables from `s8` to `s16` and the mesh shader the same tables from `s16` to
+`s24`. :observed[one pipeline] Over all the mesh shaders, every scalar register from `s8` up that is read before it is
+written is a dword of the shader's root layout plus eight, between `s16` and `s24`, and none is left unexplained.
+:observed[6,685 mesh shaders] AMD's compiler lays out an NGG shader with eight system registers ahead of its user data,
+which is where the eight come from. :sourced[LLPC: NggPrimShader.cpp]
+
+| Root argument (mesh shaders) | User-data dwords | Confidence |
+|---|---|---|
+| Root slots | 8 to 13; no slot ends past dword 15 | :observed[6,685 mesh shaders] |
+| Descriptor heap of views | 12 to 15 | :observed[6,685 mesh shaders] |
+| Descriptor heap of samplers | 13 to 16; dword 16 in 5,766 shaders | :observed[6,685 mesh shaders] |
+
+**Nothing of a graphics program spills to memory.** No mesh shader and no other graphics shader (16,372 in all, with the
+8,523 pixel and 1,164 vertex shaders) loads root arguments from a spill table: dword 16 of a mesh shader is read straight
+from `s24` (in 1,134 shaders), and vertex and pixel shaders read up to dword 19 directly. :observed[16,372 graphics shaders]
+The graphics stages of RDNA 2 have 32 user registers. :sourced[Linux amdgpu: gc_10_3_0_sh_mask.h] Only compute programs
+spill: in 52 of the 2,734, the dwords from 16 on are loaded from a table whose address is in `s[0:1]`, dword *d* at byte
+offset `(d − 16) × 4`. :observed[2,734 compute shaders]
+
+**Of the eight system registers, only `s3` is read**, by every mesh shader on every path, and only through
+`s_bfe_u32 sN, s3, 0x40018`, which extracts bits 27 to 24. :observed[6,685 mesh shaders] On RDNA 2 `s3` of an NGG stage
+holds the merged wave information, and bits 27 to 24 are the wave's index within its thread group (bits 31 to 28 the
+number of waves). :sourced[Mesa: ac_nir_lower_intrinsics_to_args.c and radv_shader_args.c] A group's two 64-lane waves
+thus tell themselves apart by this field; one mesh shader that was read in full computes its thread index as the wave
+index times 64 plus the lane. :observed[one mesh shader]
+
+**Of the vector registers, only `v5` is an input**, again in every mesh shader: it is read with
+`v_readfirstlane_b32 sN, v5`, and the only use of the result is a shift right by 7. No mesh shader uses the low seven bits
+of `v5`, shifts it by any other amount, or reads a second or third group coordinate. :observed[6,685 mesh shaders] On
+RDNA 2 `v5` of a mesh shader carries the thread's vertex index. :sourced[Mesa: ac_nir_lower_intrinsics_to_args.c and radv_shader_args.c]
+With groups of 128 threads that index is the group index shifted left by 7 plus the thread's index in the group, so the
+shift by 7 recovers the group index, the meshlet a group draws. :inferred
+
+**The compute register word is empty.** Word 14 of a mesh shader's descriptor (byte `0x38`), which holds
+`COMPUTE_PGM_RSRC2` in a compute descriptor, is `0` or `0xDEADBEEF` in all 6,325 distinct mesh shaders.
+:observed[6,325 mesh shaders] The NGG stage's own register, `SPI_SHADER_PGM_RSRC2_GS`, has no thread-group-id enable bits,
+so a mesh program gets its group index through `v5` rather than through system registers that a compute program enables
+in `COMPUTE_PGM_RSRC2`. :sourced[Linux amdgpu: gc_10_3_0_sh_mask.h]
+
+:::open[Where would a mesh shader find a spill table?]
+No graphics shader of the title has a root argument past what its user registers hold, so where the console code would
+expect a spill-table address in the NGG stage is not shown by any shader.
+:::
 
 ## The graphics entry
 

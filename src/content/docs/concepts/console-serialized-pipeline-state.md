@@ -225,6 +225,18 @@ No graphics shader of the title has a root argument past what its user registers
 expect a spill-table address in the NGG stage is not shown by any shader.
 :::
 
+#### Geometry-shader programs
+
+Not every graphics program of the title runs on the NGG stage. Among the 26,147 programs of its shader containers
+(those of the shader pack and those it registered in recorded play, decoded as RDNA 2), 195 are export-stage (ES)
+programs, and 195 are geometry-stage (GS) programs paired with a vertex-stage (VS) program; the GS code sends geometry
+messages with `s_sendmsg`. :observed[26,147 programs] The code of each ES program holds an indirect jump to an address
+outside its own code. :observed[195 ES programs] On AMD hardware without NGG, a geometry shader runs as a GS program
+fed by an ES program that does the vertex work, with a VS copy program that passes the GS output on to the rasterizer.
+:sourced[LLVM AMDGPU usage] These are thus the title's geometry shaders, built for that older path rather than for the
+NGG stage. :inferred The jump out of the ES code is then a call into a separate fetch shader, as in the vertex programs
+above. :inferred
+
 ## The graphics entry
 
 ```layout

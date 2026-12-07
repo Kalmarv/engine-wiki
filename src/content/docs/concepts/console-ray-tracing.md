@@ -35,7 +35,9 @@ The library carries its compute programs as Direct3D shader containers, among th
 and leaf-rehydration programs, and the title registers them with the device at run time like its own.
 :observed[the library; one launch] The structures are four-wide (BVH4), the node form that RDNA 2's
 `image_bvh_intersect_ray` reads (see [Console serialized pipeline state](/concepts/console-serialized-pipeline-state/)).
-:inferred
+:inferred Two of its node-writing programs are dispatched with counts of threads rather than thread groups, through
+command-list method #80 (see [Dispatches counted in threads](/concepts/console-compute-dispatch/#dispatches-counted-in-threads)).
+:observed[runs of the title]
 
 ## What the builder is given
 

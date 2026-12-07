@@ -1,6 +1,6 @@
 ---
 title: Compute dispatch sizes on the console (D3D12.X)
-description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to."
+description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList::Dispatch"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch
@@ -13,7 +13,7 @@ written for the extended (D3D12.X) device does not keep to that limit: it issues
 count is well past it, with Y and Z left at 1. The console runtime therefore accepts X counts above 65,535. :inferred
 
 This page records what one title does. The evidence is captures of the title's Direct3D 12.X calls in one in-game
-scene at 2560 × 1440; every statement is observed on that scene, none proven.
+scene at 2560 × 1440, and runs of the title loading a saved game; every statement is observed on those, none proven.
 
 ## The dispatch past the limit
 
@@ -35,3 +35,25 @@ The split between the two dispatches moves from frame to frame (the first one's 
 which fits a per-pixel classification done earlier in the frame. Which test sorts the pixels, and whether the two
 counts always add up to the whole screen, has not been checked beyond the one frame.
 :::
+
+## Dispatches counted in threads
+
+The ray-tracing builder library the title ships (see
+[Ray-tracing acceleration structures on the console](/concepts/console-ray-tracing/)) runs two of its node-writing
+programs through command-list method #80 rather than `Dispatch`, passing the value of the hardware's dispatch-initiator
+register (`COMPUTE_DISPATCH_INITIATOR`) with them: `0x20` or `0x8020`. :observed[the builder's dispatches in runs of
+one title] Bit 5 of that register is `USE_THREAD_DIMENSIONS`, so the counts these dispatches give are threads, not
+thread groups: the hardware runs as many groups as it takes to cover the count, the last one only partly filled.
+:inferred Bit 15, set in the second value, selects 32-lane waves on RDNA. :inferred
+
+Taken as group counts instead, the counts run each node writer on far more threads than there are nodes. The writers
+then write past the end of the block of instance nodes they fill, by up to 120 KiB, into the structures next to it, and
+the title's programs that read instance nodes fault on a misaligned address some 110 to 121 seconds into loading the
+save. :observed[runs of one title with the counts taken as groups] At the fault, the bytes at the faulting place are
+those the GPU wrote there late, not those the CPU recorded, which places the damage on the GPU's own writes.
+:observed[one run] With the counts taken as threads (the count divided by the group size, rounded up, as groups, and the
+lanes past the count switched off) the fault no longer occurs and the save reaches the world. :observed[runs of one
+title]
+
+Anything that stands in for the console's command list must therefore read method #80's initiator and take the counts
+as threads when bit 5 is set. :inferred

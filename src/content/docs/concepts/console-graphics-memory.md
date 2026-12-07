@@ -67,8 +67,9 @@ The title's textures stream into a pool of 99,776 physical pages of 64 KiB, 6,23
 address space of its textures as their data arrives. :observed[one launch]
 It does the mapping on the command queue, with the extended queue method `CopyPageMappingsBatchX` (queue slot 31),
 whose arguments are a count of batches, the batches, the pool's base address and its page count. :sourced[XCL]
-In one run of about 150 seconds from launch into the world, the title made 502 such calls, all from one call site,
-and every call named the pool at `0x26_0000_0000` with its 99,776 pages. :observed[one run]
+In runs from launch into a saved game in the world, the title made 431 to 598 such calls. :observed[several runs]
+In one of them, of about 150 seconds, it made 502, all from one call site, and every call named the pool at
+`0x26_0000_0000` with its 99,776 pages. :observed[one run]
 The title maps one physical page at more than one address, without unmapping the earlier one: one page was mapped at
 three addresses in its reserved graphics range within 60 ms, and the ray-tracing builder's scratch lay at one of the
 earlier addresses. :observed[one run] In a run of 194 seconds, 62,160 64 KiB pages of the title's address space showed a

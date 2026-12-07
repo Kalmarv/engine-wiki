@@ -17,6 +17,9 @@ sources:
   - title: "Linux amdgpu: gc_10_3_0_sh_mask.h"
     url: https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/amd/include/asic_reg/gc/gc_10_3_0_sh_mask.h
     note: the fields of SPI_SHADER_PGM_RSRC2_GS and of the graphics stages' user SGPR counts
+  - title: "LLVM: GFX10 instruction syntax"
+    url: https://llvm.org/docs/AMDGPU/AMDGPUAsmGFX10.html
+    note: the operands of ds_swizzle_b32 (a destination and an address operand only) and of ds_bpermute_b32 (address and data)
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -236,6 +239,19 @@ fed by an ES program that does the vertex work, with a VS copy program that pass
 :sourced[LLVM AMDGPU usage] These are thus the title's geometry shaders, built for that older path rather than for the
 NGG stage. :inferred The jump out of the ES code is then a call into a separate fetch shader, as in the vertex programs
 above. :inferred
+
+#### Cross-lane swizzles
+
+Many of the title's programs move values between the lanes of a wave with `ds_swizzle_b32`: 92,172 of these
+instructions in 5,930 of the 26,147 programs (5,779 pixel, 109 compute and 42 mesh programs). :observed[26,147 programs]
+In RDNA 2's data-share encoding the instruction has no data operand: the value it moves is read from the register in
+the ADDR field (byte 4), and DATA0 (byte 5) is not used. :sourced[LLVM: GFX10 instruction syntax] The bytes
+`1e 00 d4 d8 0f 00 00 10`, for example, are `ds_swizzle_b32 v16, v15 offset:30`, with `v15` in ADDR and `0` in DATA0.
+:observed[one compute program] Translated for another GPU with the source taken from ADDR, that program's swizzle scan
+gives the right value in all 2,048 outputs checked; with the source taken from DATA0 it does not. :observed[one program, one input] In 89,377 of the 92,172, in 5,214 programs, ADDR and DATA0 name different registers,
+so a reader that took the source from DATA0 would move the wrong value in nearly every one. :observed[26,147 programs]
+`ds_bpermute_b32` differs: it takes the lane addresses from ADDR and the value from DATA0.
+:sourced[LLVM: GFX10 instruction syntax]
 
 ## The graphics entry
 

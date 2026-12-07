@@ -473,8 +473,27 @@ the same shaders are at a scale of 1 or are the local-light shadow form (depth c
 
 The G-buffer depth-stencil state is built in the executable rather than read from data: depth test and write on with
 `GREATER_EQUAL`, stencil on with read mask `0xFF`, write mask `0x4F`, and `REPLACE` on pass with `ALWAYS`.
-:observed[the executable's code; one session of play] The `GREATER_EQUAL` test means the G-buffer passes use reversed
-depth. :inferred
+:observed[the executable's code; one session of play] The title clears the depth of its prepass and G-buffer to 0
+before drawing into it. :observed[captured frames of one run] With the `GREATER_EQUAL` test, 0 is the far plane:
+the G-buffer passes use reversed depth. :inferred
+
+The deferred lighting is drawn once per material, not once per light volume. In a frame of play it is about 192
+indirect draws with a plain draw signature (16-byte arguments), all of one vertex program, each with root constants
+`[material, variant, 0, 0]` in slot 2, the variant 1 or 2. :observed[the draws of one frame] Their argument records lie
+16 bytes apart in groups of 30, one group every `0x1E0` bytes. :observed[the draws of one frame] Each draws a vertex
+count of 720 (`0x2D0`), which the GPU work writes into every record once in a run, the only change to the records seen.
+:observed[the writes to the records over one run] The vertex program walks screen tiles: it turns the vertex index into a tile and puts a quad over it at depth
+`material / 65535` when bit `material mod 30` of that tile's texel in a tile-mask texture is set. :observed[the vertex
+program's code] The draws test depth with `EQUAL` and write none, against a 2560 × 1440 depth-stencil target of the
+console's format 118, whose depth plane is 16-bit unsigned normalized. :observed[the draws of one frame] That plane thus
+holds a material number per pixel, so each draw shades only its material's pixels, and only in the tiles whose mask
+marks the material. :inferred
+
+:::open[Where do the lighting draws' instance counts come from?]
+The vertex counts are written into the argument records once, but no write to their instance counts has been seen
+over a whole run, where they stay 0; which pass fills them, and whether it is a GPU write or the command processor's, is not
+established.
+:::
 
 ## How an entry finds its shader
 

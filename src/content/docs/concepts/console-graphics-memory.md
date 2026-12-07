@@ -8,6 +8,9 @@ sources:
   - title: "Windows documentation: VirtualAlloc"
     url: https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc
     note: MEM_COMMIT (0x1000), MEM_RESERVE (0x2000), MEM_PHYSICAL (0x400000) and MEM_LARGE_PAGES (0x20000000)
+  - title: XCL
+    url: https://github.com/xcl-dev/xcl
+    note: an Xbox Series compatibility layer; the arguments of the queue method CopyPageMappingsBatchX
   - title: XCL (kernelx.rs)
     url: https://github.com/xcl-dev/xcl/blob/86e86fcb33f94fa5d0c809d9b50af7b84bf49cce/crates/xcl/src/hle/kernelx.rs
     note: an Xbox Series compatibility layer; the console's PAGE_GRAPHICS_* protection bits and its 64 KiB page flag
@@ -62,6 +65,15 @@ and read-write) or `0x2004`. :observed[one launch]
 
 The title's textures stream into a pool of 99,776 physical pages of 64 KiB, 6,236 MiB in all, which it maps into the
 address space of its textures as their data arrives. :observed[one launch]
+It does the mapping on the command queue, with the extended queue method `CopyPageMappingsBatchX` (queue slot 31),
+whose arguments are a count of batches, the batches, the pool's base address and its page count. :sourced[XCL]
+In one run of about 150 seconds from launch into the world, the title made 502 such calls, all from one call site,
+and every call named the pool at `0x26_0000_0000` with its 99,776 pages. :observed[one run]
+The title maps one physical page at more than one address, without unmapping the earlier one: one page was mapped at
+three addresses in its reserved graphics range within 60 ms, and the ray-tracing builder's scratch lay at one of the
+earlier addresses. :observed[one run] In a run of 194 seconds, 62,160 64 KiB pages of the title's address space showed a
+physical page that was also mapped at another address. :observed[one run] All the mappings of a page thus stay in use
+on the console, each showing the same bytes. :inferred
 
 It creates texture objects at addresses in its memory and rarely releases them: 82,812 textures were placed in the
 first 92 seconds of a launch, and 76,293 of them were still alive at the end of that time. :observed[one launch]

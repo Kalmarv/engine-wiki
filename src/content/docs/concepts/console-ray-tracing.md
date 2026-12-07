@@ -41,7 +41,10 @@ and leaf-rehydration programs, and the title registers them with the device at r
 
 The builder takes the addresses of its results, sources and scratch as root views or inside a root-argument table of
 its own, never through descriptor tables. The vertex and index buffer addresses of each geometry sit inside geometry
-descriptions that the builder uploads itself. :observed[one 150-second trace] Most index buffers are given with
+descriptions that the builder uploads itself. :observed[one 150-second trace] Its construction program reads each geometry's
+description as a 32-byte record: the vertex buffer address at 0, the index buffer address at 8 and the address of the
+geometry's 3 × 4 transform at 16, which it loads only when that address is not zero.
+:observed[the RDNA 2 code of one construction program of the library] Most index buffers are given with
 format 53, `DXGI_FORMAT_R16_TYPELESS`, rather than a typed index format: 1,320 of the 1,504 bottom-level geometries
 logged in one trace, the other 184 with format 57, `R16_UINT`. :observed[one 300-second trace] A builder that accepts
 only the typed formats of PC Direct3D 12 (`R16_UINT`, `R32_UINT`) thus refuses most of the title's geometry unless
@@ -177,6 +180,8 @@ copy of that description. :inferred
 | Triangle | The dword at 48: bits 8 and up are the geometry index; bit 0 takes part in the opacity test | :inferred |
 | Triangle | The primitive index, at 52 plus four times the node type taken from the low bits of the node's address | :inferred |
 | Triangle | The triangle nodes of a structure lie one after another, in the order a rearranging pass of the builder leaves them | :inferred |
+| Header | While a structure is built, its first dword is `0x80040006`, the dword at 48 the primitive count and the dword at 52 the offset at which the construction program reads its work list; the dwords at 56 and 60 hold `0x40` and `0x7F7F7F` | :observed[the headers of the builds traced in several runs] |
+| Header | The build header is written by an initialisation program of the builder, run as a single thread group, from 40-byte records the CPU writes, each beginning with the address of the structure to set up; root constant 0 of its third root parameter is the record count. One run made about 46 such dispatches, for about 400 headers | :observed[several runs] |
 | Header | The dword at 52 is the byte offset of the first node; the dword at 56, the offset of an array of 32-bit parent pointers | :inferred |
 | Header | The parent of the node at address n is the pointer at the structure's base + (dword at 56) + 4 × ((n >> 3) − (dword at 52) / 64) | :inferred |
 
@@ -187,6 +192,12 @@ flags word of the walk whose bits 4 and 5 are folded to constants in some loops,
 
 The library also carries programs for partitioned top levels (names beginning `PT_`) and an instance-splitting pass
 (`SplitInstances`). :observed[the library's compute programs]
+
+:::open[Is the build header the finished structure's header?]
+During a build the dwords at 52 and 56 hold a work-list offset and `0x40`; read after a walk, the same dwords are taken
+as the offsets of the first node and of the parent pointers. Whether the builder rewrites them when it finishes, or the
+work list and the nodes start at the same place, has not been checked.
+:::
 
 :::open[Is kind 0xFE the front face of the console's walk?]
 The back-face loops take `0xFE` when the reciprocal of the denominator is positive, flipped by the instance's

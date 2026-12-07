@@ -22,6 +22,12 @@ On the extended (D3D12.X) command list, `Barrier(groups)` is at vtable slot 146.
 (How a title writes into that command list without calling it is on [command lists on the console](/concepts/console-command-lists/).)
 A title that uses layouts makes all its texture transitions through that call: one frame of a retail title held
 thousands of `Barrier` calls and 15 legacy `ResourceBarrier` calls, all 15 from its upscaler. :sourced[XCL]
+Counted over one run of about 150 seconds from launch into the world, the title's `Barrier` calls held 25,947
+texture barrier groups, 22,241 buffer groups and 2,369 global ones, the global ones from its ray-tracing builder
+library, against 35 legacy `ResourceBarrier` calls, every one a UAV barrier rather than a state transition.
+:observed[one run] The commonest buffer barriers move a buffer between being read by shaders (sync `ALL_SHADING`,
+access `SHADER_RESOURCE`) and being a copy destination (sync `COPY`, access `COPY_DEST`): at least 6,684 one way and 5,721 back.
+:observed[one run]
 The textures it moves this way include depth buffers that it moves into the unordered-access layout, so that shaders
 can write them. :sourced[XCL]
 

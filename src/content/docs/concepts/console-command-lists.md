@@ -1,10 +1,13 @@
 ---
 title: Command lists on the console (D3D12.X)
-description: "How a console title records into a Direct3D 12.X command list without calling it: inlined writers that put packets at a write pointer kept in the command-list object, the fields of that object they read and write, and the 32 bytes an inlined SetPipelineState stores before it checks for room."
+description: "How a console title records into a Direct3D 12.X command list without calling it: inlined writers that put packets at a write pointer kept in the command-list object, the fields of that object they read and write, the 32 bytes an inlined SetPipelineState stores before it checks for room, and the less common methods it calls through the table."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nn-d3d12-id3d12graphicscommandlist
     note: the methods of a graphics command list, in the order of their declaration
+  - title: XCL
+    url: https://github.com/xcl-dev/xcl
+    note: an Xbox Series compatibility layer; the names it gives the extended methods by slot, and the arguments of CopyPageMappingsBatchX
 ---
 
 On PC a Direct3D 12 command list is an interface: every call goes through its table of methods into the driver.
@@ -56,6 +59,48 @@ The 32-byte store is unconditional: it happens whether the packet is then writte
 past its end on every pipeline change. Run on a stand-in whose command-list objects were smaller than that, the store
 landed on the next object in memory and zeroed its method table, and the title then crashed calling method 139
 (`+0x458`) through it. :observed[two crash dumps of one title]
+
+## Methods called through the table
+
+Over one run of about 150 seconds, from launch through loading into a saved game in the world (1,500 frames
+presented), calls to the less common extended methods of the title's command lists and allocators were counted where
+they reach the method tables, with their call sites and arguments. :observed[one run] The names are those an outside
+compatibility layer gives these slots. :sourced[XCL]
+
+| Interface and slot | Calls | Call sites | What the arguments show | Confidence |
+|---|---|---|---|---|
+| Allocator #8, `Reset` | 1,813 | one | — | :observed[one run] |
+| Allocator #9 | 2,011 | two | a function and a context; the function allocates memory of a given size and alignment from the title's own heap | :observed[one run and the disassembly] |
+| Command list #26, `ResourceBarrier` | 35 | several | every barrier of UAV type; 29 follow a dispatch, 6 a copy | :observed[one run] |
+| Command list #75 | 1,786 | one | a flag, 0 in 1,780 calls and 1 in 6 | :observed[one run] |
+| Command list #101 | 34 | two | `(2, 1)` 17 times and `(2, 0)` 17 times | :observed[one run] |
+| Command list #126, `RSSetShadingRate` | 1,781 | one | always the 1×1 rate with both combiners passing it through, so every draw shades at full rate | :observed[one run] |
+| Command list #131, `FlushGpuCacheRangeX` | 4 | one | always `(0xC280, 0x20000, 0, 0xFFFFFFFFFF00)` | :observed[one run] |
+| Command list #142 | 1,942 | one | a 64-bit value: all ones in 1,809 calls; in the others each 16-bit quarter is `0x0000` or `0xFFFF` | :observed[one run] |
+| Command list #146, `Barrier` | 22,241 buffer, 25,947 texture, 2,369 global groups | — | the global barriers come from the ray-tracing builder library (see [ray tracing on the console](/concepts/console-ray-tracing/)) | :observed[one run] |
+
+The allocator #9 callback is how the console runtime takes command memory from the title rather than allocating its
+own. :inferred
+
+### Method #75
+
+The title calls #75 right after `SetPipelineState` and `SetGraphicsRootSignature`, with bit 6 of a byte at `+0x55` of
+the current program's record as its argument. It keeps the value it last sent in its rendering context, and two places
+set that to `0xFF`, a value the flag never takes. :observed[disassembly of one title's executable] What the flag selects is not known. :unknown
+
+### Method #101
+
+The two calls of #101 are in the function that clears a pass's targets: `(2, 1)` before a loop that clears the render
+targets and the depth target, and `(2, 0)` after it. The pair is made only when the pass clears three or more targets
+(the render targets plus one for depth). :observed[disassembly of one title's executable] It thus brackets a run of
+clears, as a hint for the clears between the calls. :inferred What the hint changes is not known. :unknown
+
+### Method #142
+
+The value the title passes to #142 lives in its rendering context beside the blend factor, is reset to all ones in
+many places, and is set together with the blend factor. :observed[disassembly of one title's executable] Its four
+16-bit quarters match the RDNA register that masks samples per pixel of a 2 × 2 quad (`PA_SC_AA_MASK`), so #142 sets a
+sample mask for each pixel of the quad, all samples on by default. :inferred
 
 :::open[What the fields from +0x38 to +0x50 and the 32 pipeline bytes hold]
 The scan shows where the inlined writers read and write, not what the values mean. Which part of a pipeline state the

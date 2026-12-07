@@ -8,6 +8,9 @@ sources:
   - title: XCL
     url: https://github.com/xcl-dev/xcl
     note: an Xbox Series compatibility layer; the names it gives the extended methods by slot, and the arguments of CopyPageMappingsBatchX
+  - title: PAL
+    url: https://github.com/GPUOpen-Drivers/pal
+    note: "AMD's platform abstraction library; its GFX9+ graphics pipeline sets DB_RENDER_OVERRIDE.FORCE_SHADER_Z_ORDER when the pixel shader's Z_ORDER is Re-Z"
 ---
 
 On PC a Direct3D 12 command list is an interface: every call goes through its table of methods into the driver.
@@ -86,7 +89,21 @@ own. :inferred
 
 The title calls #75 right after `SetPipelineState` and `SetGraphicsRootSignature`, with bit 6 of a byte at `+0x55` of
 the current program's record as its argument. It keeps the value it last sent in its rendering context, and two places
-set that to `0xFF`, a value the flag never takes. :observed[disassembly of one title's executable] What the flag selects is not known. :unknown
+set that to `0xFF`, a value the flag never takes. :observed[disassembly of one title's executable] This is the only
+call site of #75 in the title. :observed[disassembly of one title's executable]
+
+The flag is 1 exactly when the bound pixel program was compiled to test depth in the Re-Z order (`Z_ORDER` 2 in its
+`DB_SHADER_CONTROL`; see [a pixel program's depth registers](/concepts/console-serialized-pipeline-state/#a-pixel-programs-depth-registers)).
+:observed[two runs' traces and the registers of 8,489 pixel shaders] Replayed over the traced frames of two runs, that
+rule predicts a change of the flag to 1 only where the runs made one; the other rules tried (any depth
+export, Re-Z or early Z then Re-Z, conservative depth in either direction) each predict calls with 1 that were not
+made. :observed[two runs] In this title the Re-Z programs are also exactly those with a conservative depth output that
+may only move nearer, so the traces cannot tell those two rules apart. :observed[8,489 pixel shaders]
+
+What the runtime does with the flag is not known: its code was not read. :unknown AMD's PC driver sets the
+`FORCE_SHADER_Z_ORDER` bit of `DB_RENDER_OVERRIDE` for every pipeline whose pixel shader is Re-Z, a register outside
+the pixel stage's own. :sourced[PAL] #75 is then the console's way of making the same setting per draw: 1 forces the
+shader's depth-test order, 0 releases it. :inferred
 
 ### Method #101
 

@@ -20,6 +20,9 @@ sources:
   - title: "LLVM: GFX10 instruction syntax"
     url: https://llvm.org/docs/AMDGPU/AMDGPUAsmGFX10.html
     note: the operands of ds_swizzle_b32 (a destination and an address operand only) and of ds_bpermute_b32 (address and data)
+  - title: Xbox-GDK-Samples
+    url: https://github.com/microsoft/Xbox-GDK-Samples
+    note: a compiled console pixel shader (imgui_impl_dx12_xs_ps.h) whose annotation lists the pixel stage's registers in order
 ---
 
 On the Xbox Series consoles a title can build its pipeline state objects offline and ship the result. At launch it
@@ -252,6 +255,35 @@ gives the right value in all 2,048 outputs checked; with the source taken from D
 so a reader that took the source from DATA0 would move the wrong value in nearly every one. :observed[26,147 programs]
 `ds_bpermute_b32` differs: it takes the lane addresses from ADDR and the value from DATA0.
 :sourced[LLVM: GFX10 instruction syntax]
+
+#### A pixel program's depth registers
+
+The inflated block of a pixel shader begins with the magic `FSSM` and carries the pixel stage's register values as six
+dwords from byte `0x23C`: `SPI_SHADER_PGM_RSRC2_PS`, `SPI_SHADER_Z_FORMAT` (`0x240`), `SPI_PS_IN_CONTROL` (`0x244`),
+`SPI_PS_INPUT_ADDR` (`0x248`), `DB_SHADER_CONTROL` (`0x24C`) and `CB_SHADER_MASK` (`0x250`).
+:sourced[Xbox-GDK-Samples] gives this order in a register annotation of a compiled pixel shader; over the title's pixel
+shaders it agrees with the code: 8,489 of 8,523 have the block, and `SPI_SHADER_Z_FORMAT` is nonzero in exactly the 901
+of them whose code exports depth. :observed[8,523 pixel shaders] The other 34 have no `FSSM` block. :observed[8,523
+pixel shaders]
+
+`DB_SHADER_CONTROL` gives each program the order of its depth test against the shader (`Z_ORDER`, bits 4 and 5),
+whether it exports depth (bit 0) and in which direction a conservative depth output may move (bits 13 and 14).
+:sourced[Linux amdgpu: gc_10_3_0_sh_mask.h] Over the 8,489 blocks they combine as follows:
+
+| Depth-test order | Conservative depth | Exports depth | Pixel shaders | Confidence |
+|---|---|---|---|---|
+| Early Z, then late Z | none | no | 6,911 | :observed[8,489 pixel shaders] |
+| Early Z, then late Z | none | yes | 888 | :observed[8,489 pixel shaders] |
+| Early Z, then Re-Z | none | no | 389 | :observed[8,489 pixel shaders] |
+| Late Z | none | no | 288 | :observed[8,489 pixel shaders] |
+| Re-Z | less (`SV_DepthLessEqual`) | yes | 10 | :observed[8,489 pixel shaders] |
+| Early Z, then late Z | greater (`SV_DepthGreaterEqual`) | yes | 2 | :observed[8,489 pixel shaders] |
+| Late Z | greater | yes | 1 | :observed[8,489 pixel shaders] |
+
+Re-Z is thus chosen for exactly the programs that write a depth that may only move nearer, and for no other.
+:observed[8,489 pixel shaders] The 10 have `DB_SHADER_CONTROL` `0x2061` (depth export, Re-Z, may discard, conservative
+less). :observed[the 10 programs] The title tells the command list when such a program is bound (see
+[method #75](/concepts/console-command-lists/#method-75)).
 
 ## The graphics entry
 

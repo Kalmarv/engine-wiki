@@ -246,6 +246,12 @@ fed by an ES program that does the vertex work, with a VS copy program that pass
 NGG stage. :inferred The jump out of the ES code is then a call into a separate fetch shader, as in the vertex programs
 above. :inferred
 
+The 390 programs come from 195 shader containers, all named `VS_VoxelizeGeneric_` with a suffix, each holding one ES
+and one GS program. :observed[the containers of those 26,147 programs] The name suggests a pass that voxelizes geometry.
+:inferred No graphics record of the [cache in the shader pack](#the-cache-in-the-shader-pack) resolves to one of these
+containers, so none of the pipelines the title restores at launch uses a geometry shader. :observed[every graphics
+record of the cache]
+
 #### Cross-lane swizzles
 
 Many of the title's programs move values between the lanes of a wave with `ds_swizzle_b32`: 92,172 of these

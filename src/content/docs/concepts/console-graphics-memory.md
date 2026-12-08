@@ -1,6 +1,6 @@
 ---
 title: Graphics memory on the console (Xbox Series)
-description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB, a pool of 64 KiB physical pages for its textures, and how many textures it keeps."
+description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, a pool of 64 KiB physical pages for its textures, and how many textures it keeps."
 sources:
   - title: "Windows documentation: memory protection constants"
     url: https://learn.microsoft.com/en-us/windows/win32/memory/memory-protection-constants
@@ -35,7 +35,7 @@ ranges it has reserved. :sourced[XCL]
 | Allocation type `0x20400000` | both together, which the console reads as its 64 KiB pages | :sourced[XCL] |
 
 This page records what one title does. The evidence is its memory calls over the first two minutes or so of a few
-launches, traced at the calls: every measured statement is observed, none proven.
+launches, traced at the calls: every measured statement is observed, none proven. Only the budget tables, read from its executable, are proven.
 
 ## The GPU heaps
 
@@ -60,6 +60,42 @@ The reads thus fall in the lower part of the heap, and the upper part is not rea
 
 The other GPU heaps are not write-combined: heaps of 596, 33 and 19 MB, for instance, carry protection `0x22004` (GPU coherent
 and read-write) or `0x2004`. :observed[one launch]
+
+## The memory budget tables
+
+The title's executable holds two tables of ten 64-bit byte counts, side by side in its read-only data at RVAs
+`0x6186250` and `0x61862A0` (80 bytes each). In both, the first count is exactly the sum of the other nine, and every
+count is a whole number of MiB. :proven[both tables read in full]
+
+| Entry | At | First table | Second table | Confidence |
+|---|---|---|---|---|
+| 0 | `+0x00` | 8,572 MiB (`0x217C00000`) | 13,312 MiB (`0x340000000`) | :proven[read from the executable] |
+| 1 | `+0x08` | 1,162 MiB | 1,172 MiB | :proven[read from the executable] |
+| 2 | `+0x10` | 0 | 0 | :proven[read from the executable] |
+| 3 | `+0x18` | 1,277 MiB | 2,199 MiB (`0x89700000`) | :proven[read from the executable] |
+| 4 | `+0x20` | 0 | 0 | :proven[read from the executable] |
+| 5 | `+0x28` | 194 MiB | 563 MiB | :proven[read from the executable] |
+| 6 | `+0x30` | 258 MiB | 596 MiB | :proven[read from the executable] |
+| 7 | `+0x38` | 568 MiB | 1,147 MiB | :proven[read from the executable] |
+| 8 | `+0x40` | 4,722 MiB | 7,218 MiB | :proven[read from the executable] |
+| 9 | `+0x48` | 391 MiB | 417 MiB | :proven[read from the executable] |
+
+The second table is the one the launches on this page use: its entry 3 is the size of the 2,199 MiB write-combined
+heap to the byte, and its entry 6 matches the 596 MB heap. Its total, 13,312 MiB, is 13 GiB. The first table, smaller in
+every non-zero entry, is the Series S budget. :inferred
+
+The title reads the table when it sizes its memory. With the second table changed in memory before the title ran,
+entry 3 lowered to 1,536 MiB and entry 8 to 5,120 MiB with the total to match, the title stopped at a breakpoint
+instruction in its own code (exception `0x80000003` at RVA `0x2219650`); with only entry 8 lowered, to the first table's
+4,722 MiB, and the total to match, it ran 300 s into the world without stopping. :observed[one run each, run on PC]
+Entry 3 thus sizes the write-combined heap, and a smaller heap leaves the title short of memory there, while a budget
+of 4,722 MiB in entry 8 does not stop it over that span. :inferred
+
+:::open[What does each entry of the budget tables fund?]
+Only entry 3 has been tied to a heap by an experiment, and entry 6 by its size. What entries 1, 5, 7, 8 and 9 size has
+not been established, nor why the first table's total (8,572 MiB) is above the 8,192 MiB of title memory a Series S
+launch has.
+:::
 
 ## Textures and the physical-page pool
 

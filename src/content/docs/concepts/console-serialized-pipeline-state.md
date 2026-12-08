@@ -1,6 +1,6 @@
 ---
 title: Console serialized pipeline state (D3D12.X)
-description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code, including the registers a mesh program reads at entry."
+description: "What a console title hands the Direct3D 12.X device when it restores its pipeline cache at launch: the 96-byte compute and 352-byte graphics entries of pointer-and-size pairs, what the blobs they point to hold, the baked cache in the shader pack they come from, and its RDNA 2 code, including the registers a mesh program reads at entry and the samplers written into its code."
 sources:
   - title: LLVM AMDGPU usage
     url: https://llvm.org/docs/AMDGPUUsage.html
@@ -218,7 +218,10 @@ index times 64 plus the lane. :observed[one mesh shader]
 of `v5`, shifts it by any other amount, or reads a second or third group coordinate. :observed[6,685 mesh shaders] On
 RDNA 2 `v5` of a mesh shader carries the thread's vertex index. :sourced[Mesa: ac_nir_lower_intrinsics_to_args.c and radv_shader_args.c]
 With groups of 128 threads that index is the group index shifted left by 7 plus the thread's index in the group, so the
-shift by 7 recovers the group index, the meshlet a group draws. :inferred
+shift by 7 recovers the group index, the meshlet a group draws. :inferred Running the title's mesh programs on
+another GPU bears this out: with `v5` at 0 in every lane, each mesh draw repeats its first meshlet in all its groups and
+the world's geometry is missing; with the group index shifted left by 7 in `v5`, the world's geometry is drawn.
+:observed[runs of the title's mesh programs translated for another GPU]
 
 **The compute register word is empty.** Word 14 of a mesh shader's descriptor (byte `0x38`), which holds
 `COMPUTE_PGM_RSRC2` in a compute descriptor, is `0` or `0xDEADBEEF` in all 6,325 distinct mesh shaders.
@@ -284,6 +287,50 @@ Re-Z is thus chosen for exactly the programs that write a depth that may only mo
 :observed[8,489 pixel shaders] The 10 have `DB_SHADER_CONTROL` `0x2061` (depth export, Re-Z, may discard, conservative
 less). :observed[the 10 programs] The title tells the command list when such a program is bound (see
 [method #75](/concepts/console-command-lists/#method-75)).
+
+#### Samplers written into the code
+
+An RDNA 2 sample or gather instruction takes its sampler as a four-dword descriptor (S#) in four consecutive scalar
+registers. Word 0 holds the address mode of each axis (bits 2 to 0, 5 to 3 and 8 to 6: 0 wrap, 1 mirror, 2 clamp to
+the last texel, 6 clamp to the border), the anisotropy (bits 11 to 9) and the depth-compare function (bits 14 to 12, 3
+less-or-equal); word 2 the LOD bias, the filters and the mip filter (bits 27 and 26); word 3 a border-colour pointer
+(bits 11 to 0) and the border-colour type (bits 31 and 30, 2 opaque white). :sourced[Linux amdgpu: gc_10_3_0_sh_mask.h]
+
+In the title's code about half the sampled sites do not load the descriptor at all: the four words are written as
+constants just before the instruction, with `s_mov_b32`, `s_movk_i32` or `s_brev_b32` of an immediate (the
+immediate's bits reversed, so `s_brev_b32 s15, 1` gives `0x80000000`). :observed[19,106 programs] These are the
+root signature's static samplers, which the console compiler bakes into the code rather than placing in a heap.
+:inferred Every constant word 3 has its low 12 bits at 0; only the border-colour type is ever set.
+:observed[19,106 programs]
+
+| Over the 313,140 sample and gather sites of 19,106 programs | Sites | Confidence |
+|---|---|---|
+| Sampler written as four constants | 151,749 (48 %), in 7,190 programs: 85,773 in pixel, 57,607 in compute, 7,261 in mesh and 1,108 in vertex programs | :observed[19,106 programs] |
+| Distinct constant samplers | 25 | :observed[19,106 programs] |
+| Constant, with wrap or mirror on an axis | 28,242 | :observed[19,106 programs] |
+| Constant, with point filtering | 22,310 | :observed[19,106 programs] |
+| Constant, with a less-or-equal depth compare | 12,783, in 3,089 programs | :observed[19,106 programs] |
+| Constant, clamping to the border on an axis | 12,123; 2,881 of them with an opaque white border | :observed[19,106 programs] |
+| Constant, anisotropic | 701 | :observed[19,106 programs] |
+| Constant, with a LOD bias | 54 | :observed[19,106 programs] |
+| Neither four constants nor one load | 268 (245 in mesh, 23 in vertex programs) | :observed[19,106 programs] |
+
+The 268 come from a scan that follows the code in a line rather than along its branches, so some of them may be a
+register reused across paths. :inferred The shadow-mask program
+`shadowmask:CS_GenerateShadowMasks_Checkerboard_NoHair` takes all 34 of its depth comparisons (of 95 sample sites)
+through constant compare samplers. :observed[one program]
+
+**Gathers at a level.** `image_gather4_l` and `image_gather4_l_o`, which gather four texels at an explicit mip level,
+appear at 232 sites in 16 programs. :observed[19,106 programs] One of them, read in full, is the meshlet culler
+`meshlet_culling:CS_BatchCullMeshlets_Prev`: its occlusion test picks the mip of the hierarchical depth buffer
+(1024 × 512 `R32_FLOAT`, 10 mips) at which the meshlet's screen rectangle covers at most 4 × 4 texels, gathers those
+16 depths at that level and takes their minimum. :observed[one program] With the title's reversed depth the minimum is
+the farthest of the 16, the conservative value for an occlusion test. :inferred
+
+:::open[What do the 268 unexplained sampler sites read?]
+A scan along every path of those mesh and vertex programs would tell whether they are register reuse or a third way of
+giving a sampler.
+:::
 
 ## The graphics entry
 

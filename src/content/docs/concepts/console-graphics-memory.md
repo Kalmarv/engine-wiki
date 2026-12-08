@@ -81,6 +81,10 @@ first 92 seconds of a launch, and 76,293 of them were still alive at the end of 
 At that moment the views its shaders read textures through cover 18.5 billion texels, while the full mip chains of
 its live textures hold 43.4 billion. :observed[one moment of one launch] The views thus start below levels that are
 not loaded, and a texture's unloaded levels need no memory behind them. :inferred
+The view descriptions say so directly: over a run of about 300 seconds, of the 182,516 texture shader-resource views the
+title created, 74,555 (40.8 %) name a most detailed mip above 0, every one gives an explicit mip count, and none sets a
+minimum LOD clamp. :observed[one run] The title thus limits what a shader may read by the view's first mip, not by a
+clamp. :inferred
 
 Depth textures of different shapes are placed at one address: a 768 × 768 texture of 6 slices, then a 2048 × 2048
 one, at the same place. :observed[one launch] The two are shadow maps sharing memory, the six-slice one for a point

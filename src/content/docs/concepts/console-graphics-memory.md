@@ -35,7 +35,8 @@ ranges it has reserved. :sourced[XCL]
 | Allocation type `0x20400000` | both together, which the console reads as its 64 KiB pages | :sourced[XCL] |
 
 This page records what one title does. The evidence is its memory calls over the first two minutes or so of a few
-launches, traced at the calls: every measured statement is observed, none proven. Only the budget tables, read from its executable, are proven.
+launches, traced at the calls: every measured statement is observed, none proven. Only the budget tables, read from
+its executable, are proven.
 
 ## The GPU heaps
 

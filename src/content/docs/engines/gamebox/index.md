@@ -28,5 +28,6 @@ latitude and the day. :observed[the install's packs and the 65 campaign maps]
 | Gameplay | [Ghosts](/engines/gamebox/gameplay/ghosts/) |
 
 :::open[What else does a map file hold?]
-The GBX header and body layout, the reference table's own layout and the map's other chunks are not described here yet.
+The [file header](/engines/gamebox/data-model/nodes/#file-header) is described as replay files store it; the reference
+table's own layout and the map's other chunks are not described here yet.
 :::

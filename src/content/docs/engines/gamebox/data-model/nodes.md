@@ -1,6 +1,6 @@
 ---
 title: Nodes, references and collector idents
-description: "How GBX nodes refer to one another: node indices, external files, nodes stored in place, the deprecated node lists, the classes that read no chunks, and the collector idents that name block models."
+description: "The GBX file header, and how GBX nodes refer to one another: node indices, external files, nodes stored in place, the deprecated node lists, the classes that read no chunks, and the collector idents that name block models."
 games: [tmnf]
 sources:
   - title: GBX.NET
@@ -12,6 +12,33 @@ A GBX node points at other nodes by number. Most references are node indices int
 header's reference table, which lists other files; a few classes keep a child node in place instead, and a few lists carry a
 version word in front. Block models are found by name, and that name is the collector ident of the model file, not the
 file's name. :observed[the install's packs and maps, read with a strict reader and compared with GBX.NET]
+
+## File header
+
+A GBX file opens with a fixed header naming the format and the main node's class, then the header chunks (the "user data"),
+the node counts and the body. In replay files the body is one LZO1X block, and the reference table is empty: the body's two
+sizes follow the counts directly. :observed[500 replay files of one map, every body decompressed]
+
+```layout
+title: GBX header, version 6
+size: variable
+note: "Read on 500 replay files (CGameCtnReplayRecord). Fields after the class ID are at variable offsets: the user data is as long as its size says."
+fields:
+  - {at: 0, size: 3, type: "char[3]", name: magic, value: "GBX", level: observed}
+  - {at: 3, size: 2, type: u16, name: version, value: "6", level: observed, note: "6 in all 500"}
+  - {at: 5, size: 1, type: char, name: format, value: "B", level: sourced, note: "B binary, per GBX.NET"}
+  - {at: 6, size: 1, type: char, name: reference table compression, value: "U", level: sourced, note: "U uncompressed, per GBX.NET"}
+  - {at: 7, size: 1, type: char, name: body compression, value: "C", level: observed, note: "C: the body is LZO1X-compressed"}
+  - {at: 8, size: 1, type: char, name: unknown, value: "R", level: unknown, note: "R in all 500"}
+  - {at: 9, size: 4, type: u32, name: class ID, level: observed, note: "0x03093000 CGameCtnReplayRecord in replays"}
+  - {at: 13, size: 4, type: u32, name: user data size, level: observed}
+  - {at: 17, size: "user data size", type: "u8[]", name: user data, level: sourced, note: "the header chunks"}
+  - {at: "after the user data", size: 4, type: u32, name: node count, level: sourced}
+  - {at: "+4", size: 4, type: u32, name: reference count, level: observed, note: "0 in all 500 replays; the reference table follows when it is not"}
+  - {at: "+8", size: 4, type: u32, name: body size, level: observed, note: "uncompressed"}
+  - {at: "+12", size: 4, type: u32, name: compressed body size, level: observed}
+  - {at: "+16", size: "compressed body size", type: "u8[]", name: body, level: observed, note: "LZO1X"}
+```
 
 ## Node references
 

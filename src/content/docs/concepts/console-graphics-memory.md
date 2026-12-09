@@ -1,6 +1,6 @@
 ---
 title: Graphics memory on the console (Xbox Series)
-description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, a pool of 64 KiB physical pages for its textures, and how many textures it keeps."
+description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, a pool of 64 KiB physical pages for its textures, how many textures it keeps, and its 512-slice 3D textures."
 sources:
   - title: "Windows documentation: memory protection constants"
     url: https://learn.microsoft.com/en-us/windows/win32/memory/memory-protection-constants
@@ -126,6 +126,18 @@ clamp. :inferred
 Depth textures of different shapes are placed at one address: a 768 × 768 texture of 6 slices, then a 2048 × 2048
 one, at the same place. :observed[one launch] The two are shadow maps sharing memory, the six-slice one for a point
 light. :inferred
+
+Some of its 3D textures are deeper than 256 slices. The compute programs `CS_Gather_Classified_9` and
+`CS_Gather_Classified_11` read two of 60 × 34 × 512 texels with one mip, one `R16_UNORM` and one `R16_SFLOAT`.
+:observed[the descriptors those programs read, in runs of one title] The programs march through them in a loop whose
+step comes from a value fetched from a 3D texture and which ends after at most 10,000 steps.
+:observed[the code of `CS_Gather_Classified_11`] The 60 × 34 grid is one texel per tile of the screen and the 512
+slices run along the view depth, which makes them froxel volumes, read to skip empty space. :inferred
+With the textures cut to 256 slices, fetches past the last slice return 0, the march takes its shortest step there and
+runs to its cap: two other programs of the family, `CS_Gather_Classified_10` and `_1`, took 10 and 28 times as long
+as with the full depth, and lowering the cap to 256 steps shortened `CS_Gather_Classified_11` 41-fold.
+:observed[runs of one title with the depth cut to 256] Anything that stands in for the console's textures must
+therefore keep a 3D texture's full depth. :inferred
 
 ## On Series S
 

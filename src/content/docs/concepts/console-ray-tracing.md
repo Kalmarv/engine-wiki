@@ -87,7 +87,7 @@ counts the primitives kept while the descriptions still list every triangle of t
 :::open[What is the compact form a rehydrate call restores?]
 The rehydrate call takes full build descriptions beside an array of 64-bit values, which fits sources that hold the
 tree but not the triangles. Beyond the primitive count of its header, the stored form, and where the title keeps it,
-have not been decoded. Why 18 of 327 structures in one trace break the rule above (a count of zero, or one above the
+have not been decoded, nor what the negative dword at 56 of a rehydrated structure counts. Why 18 of 327 structures in one trace break the rule above (a count of zero, or one above the
 triangle count) has not been looked at.
 :::
 
@@ -106,6 +106,8 @@ The screen-probe traces (`CS_ScreenProbes_TraceRays_*`) use the 64-bit form; the
 `RTDistantShadowTrace32_Tiled` and `RTDistantShadowTraceTemporalUpsample4X32_Tiled` use the 32-bit form, as the `32` of
 their names suggests. :observed[the forms decoded in those programs] The hardware tests one node per instruction and
 leaves the order of the walk to the program, so the loop and its stack are the title's own code. :inferred
+
+Read loop by loop, the 64 programs hold 397 traversal loops. :observed[the 64 programs, decoded as RDNA 2]
 
 In one area of the world only 13 of the 64 are dispatched, among them the two distant-shadow programs and one
 screen-probe trace. :observed[one 330-second run in one area]
@@ -168,7 +170,10 @@ step, and no face is culled. :observed[the same loops] On PC the same flags are 
 | Iteration cap | a counter of the walk's steps; at the cap the loop ends and a flag is set to -1 (0 otherwise) | :observed |
 | After the loop | only the maximum distance, the nearest-front-face distance, the cap flag and the committed node address are read, the address only as `!= 0` and `& 4` (the committed status) | :observed |
 
-The table holds for the 32-block loops of the 10 programs. :observed[those loops] With no instance, primitive or
+The table holds for the 32-block loops of the 10 programs. :observed[those loops] Over the 397 loops of the 64
+programs, 17 keep such a second distance, lowered to the candidate's distance by a minimum, and make their any-hit
+step's choices with selects rather than branches, so that step has no branch of its own.
+:observed[the 397 loops, decoded] With no instance, primitive or
 barycentrics of the hit read, the walk answers only how far the nearest back face is and how near a front face came.
 :inferred Taking `0xFE` as the front
 face, as Direct3D 12 does, such a walk tells whether a probe's ray leaves through a back face, that is whether the probe
@@ -205,7 +210,13 @@ copy of that description. :inferred
 | Header | While a structure is built, its first dword is `0x80040006`, the dword at 48 the primitive count and the dword at 52 the offset at which the construction program reads its work list; the dwords at 56 and 60 hold `0x40` and `0x7F7F7F` | :observed[the headers of the builds traced in several runs] |
 | Header | The build header is written by an initialisation program of the builder, run as a single thread group, from 40-byte records the CPU writes, each beginning with the address of the structure to set up; root constant 0 of its third root parameter is the record count. One run made about 46 such dispatches, for about 400 headers | :observed[several runs] |
 | Header | The dword at 52 is the byte offset of the first node; the dword at 56, the offset of an array of 32-bit parent pointers | :inferred |
+| Header | In the finished structures the builder makes, bottom and top levels alike, the dword at 56 is 64 and the dword at 52 is larger, down to 128: the parent pointers lie between the header and the nodes | :observed[the structures built in runs of the title] |
+| Header | In rehydrated structures the dword at 56 is negative as a signed number, and the triangle nodes lie one after another from the offset in the dword at 52 | :observed[the structures rehydrated in runs of the title] |
 | Header | The parent of the node at address n is the pointer at the structure's base + (dword at 56) + 4 × ((n >> 3) − (dword at 52) / 64) | :inferred |
+
+Walked by this layout, ten structures of one run (four built and four rehydrated bottom levels, and two top levels of
+1,340 and 2,994 instances) gave no pointer outside its structure and no vertex that differs from the geometry they
+were built from. :observed[ten structures of one run]
 
 The title's code tests a triangle as opaque when `(dword at 48 & 1) | ((flags >> 4) & 3)` equals 1, where `flags` is a
 flags word of the walk whose bits 4 and 5 are folded to constants in some loops, and derives the committed status from the committed node address: 0 when it is zero, 2 when bit 2 is set, 1 otherwise.
@@ -216,9 +227,9 @@ The library also carries programs for partitioned top levels (names beginning `P
 (`SplitInstances`). :observed[the library's compute programs]
 
 :::open[Is the build header the finished structure's header?]
-During a build the dwords at 52 and 56 hold a work-list offset and `0x40`; read after a walk, the same dwords are taken
-as the offsets of the first node and of the parent pointers. Whether the builder rewrites them when it finishes, or the
-work list and the nodes start at the same place, has not been checked.
+During a build the dwords at 52 and 56 hold a work-list offset and `0x40`; in a finished structure the dword at 56 is
+still 64 and the dword at 52 is the offset of the first node. Whether the builder rewrites the dword at 52 when it
+finishes, or the work list and the nodes start at the same place, has not been checked.
 :::
 
 :::open[Is kind 0xFE the front face of the console's walk?]

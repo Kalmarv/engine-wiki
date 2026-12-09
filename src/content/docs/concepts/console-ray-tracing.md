@@ -55,7 +55,10 @@ format 53 is read as 16-bit indices. :inferred
 Each top-level build gives its instances as one contiguous array of instance descriptions
 (`D3D12_ELEMENTS_LAYOUT_ARRAY`), never as an array of pointers to them: over 53 seconds in the world, 113 batched build
 calls built 1,472 structures and 83 rehydrate calls restored 1,250, 2,637 bottom levels and 85 top levels in all, and
-all 85 top levels, 74,120 instances between them, used the array layout. :observed[53 seconds of one run]
+all 85 top levels, 74,120 instances between them, used the array layout. :observed[53 seconds of one run] Over a
+longer run of 330 seconds the title built 17,975 bottom levels and 1,159 top levels (1,108,673 instances between them),
+rehydrated 3,339 structures and made 1,193 calls to `CopyRaytracingAccelerationStructure`; none of the geometries it
+built was of the procedural (bounding-box) type, all were triangles. :observed[one 330-second run]
 
 Where the buffers lie in the title's address space:
 
@@ -91,16 +94,33 @@ triangle count) has not been looked at.
 ## How the title's shaders walk the structures
 
 The title's compute programs walk the four-wide trees themselves, in loops that test the ray against one node after
-another with `image_bvh64_intersect_ray` (the form with 64-bit node addresses, without 16-bit ray components).
-:observed[the compute programs of the shader pack, decoded as RDNA 2] 64 compute programs of the shader pack do so,
-with 716 traversal sites in all. :observed[the compute programs of the shader pack] The hardware tests one node per
-instruction and leaves the order of the walk to the program, so the loop and its stack are the title's own code.
-:inferred
+another with the hardware's node test. 64 compute programs of the shader pack do so, with 716 traversal sites in all,
+and they use both forms of the instruction: :observed[the compute programs of the shader pack, decoded as RDNA 2]
 
-The sites give the instruction the resource descriptor `0`, `0x80000000`, `0xFFFFFFFF`, `0x890003FF` (four dwords).
-:observed[the shader pack's traversal sites] Its base address is 0, so the node address the program passes carries
-the whole address of the structure. :inferred The shadow-trace programs form it from the top level's address as
-`(address >> 8) << 5` plus the node's offset. :observed[the shadow-trace programs]
+| Form | Programs | Sites | Confidence |
+|---|---|---|---|
+| `image_bvh64_intersect_ray`: 64-bit node addresses, without 16-bit ray components | 24 | 78 | :observed |
+| `image_bvh_intersect_ray`: 32-bit node addresses | 40 | 638 | :observed |
+
+The screen-probe traces (`CS_ScreenProbes_TraceRays_*`) use the 64-bit form; the distant-shadow programs
+`RTDistantShadowTrace32_Tiled` and `RTDistantShadowTraceTemporalUpsample4X32_Tiled` use the 32-bit form, as the `32` of
+their names suggests. :observed[the forms decoded in those programs] The hardware tests one node per instruction and
+leaves the order of the walk to the program, so the loop and its stack are the title's own code. :inferred
+
+In one area of the world only 13 of the 64 are dispatched, among them the two distant-shadow programs and one
+screen-probe trace. :observed[one 330-second run in one area]
+
+Almost every site gives the instruction the resource descriptor `0`, `0x80000000`, `0xFFFFFFFF`, `0x890003FF` (four
+dwords): 706 of the 712 sites of one survey of the pack. :observed[the shader pack's traversal sites] Its base address
+is 0, so the node address the program passes carries the whole address of the structure. :inferred The shadow-trace
+programs form it from the top level's address as `(address >> 8) << 5` plus the node's offset. :observed[the
+shadow-trace programs]
+
+:::open[What do the 32-bit walks reach?]
+With a base address of 0, a 32-bit node address cannot carry every address the 64-bit form can. Which sites are the six
+with another descriptor, how the 32-bit walks form their node addresses, and whether they walk the builder's structures
+or trees of the title's own have not been read.
+:::
 
 What the walks return differs:
 

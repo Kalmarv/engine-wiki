@@ -98,7 +98,7 @@ Decoded as RDNA 2, the programs read as follows:
 | What | Where | Confidence |
 |---|---|---|
 | Image instructions mostly take their addresses in the non-sequential (NSA) form, a list of registers that need not follow one another, such as `image_sample_l v23, [v12, v13, v19]` | 41 of 41 `image_sample_l` in one program; 267 of 279 `image_load` in another (`CS_TemporalResolve2_Water`) | :observed[two programs] |
-| The ray-traced shadow programs (`RTShadowTrace`) use `image_bvh_intersect_ray`, the ray and bounding-box test of the hardware; 64 programs of the pack walk acceleration structures with it (see [Ray-tracing acceleration structures on the console](/concepts/console-ray-tracing/#how-the-titles-shaders-walk-the-structures)) | the programs of a sample of large compute programs; the compute programs of the pack for the count | :observed[a sample] |
+| The ray-traced shadow programs (`RTShadowTrace`) use `image_bvh_intersect_ray`, the ray and bounding-box test of the hardware; 64 programs of the pack walk acceleration structures, 40 with it and 24 with its form for 64-bit node addresses, `image_bvh64_intersect_ray` (see [Ray-tracing acceleration structures on the console](/concepts/console-ray-tracing/#how-the-titles-shaders-walk-the-structures)) | the programs of a sample of large compute programs; the compute programs of the pack for the count | :observed[a sample] |
 | Some programs run as 64-lane waves (wave64), among them the `CS_ShadowRenderTiledCascades` programs | a sample of large compute programs | :observed[a sample] |
 
 The NSA address form is not part of GCN, and the ray-intersection instruction arrived with RDNA 2, so the console code

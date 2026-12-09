@@ -66,13 +66,12 @@ e<sup>m/1000</sup> position units per second; with A = *a*·π/127 and B = *b*·
 (cos A cos B, sin A cos B, sin B), in the axes of the position. :observed[the 268 samples of one ghost, against the differences of its positions]
 The decoded speeds match the distance between neighbouring samples (109.4 against 109.3 units per second, for one), and
 the vectors differ from those differences by 1.3 units per second on average (4.1 at most). :observed[one ghost]
-Positions interpolated with these velocities as tangents predict each skipped sample of that ghost to 3.0 cm on average,
-against 20.1 cm for straight lines. :observed[one ghost]
+Positions interpolated with these velocities as tangents predict each skipped sample of that ghost to within 0.030 units on average,
+against 0.201 for straight lines. :observed[one ghost]
 
 GBX.NET reads this vector (its `Vec3_4`) the same way but takes both angle bytes as unsigned :sourced[GBX.NET]; read so, the
 directions do not fit the positions (a mean difference of 96 units per second with both unsigned, 2.8 with only *b*
-signed).
-:observed[one ghost] An *m* of −32768 is a speed of 0. :sourced[GBX.NET]
+signed). :observed[one ghost] An *m* of −32768 is a speed of 0. :sourced[GBX.NET]
 
 ## Checkpoints (chunk 0x0309200B)
 

@@ -64,8 +64,8 @@ bottom-level builds asked for an update (`PERFORM_UPDATE`), made through 7,684 b
 rehydrate calls restoring 3,780 structures and 1,678 copies. :observed[one 330-second run] The builds named 509,553
 opaque and 10,290 non-opaque triangle geometries, the rehydrated structures 7,437 and 1,750. :observed[one 330-second run] The 7,014 top-level
 builds held 6,724,377 instances between them; 1,415 asked for fast tracing and none for fast building.
-:observed[one 330-second run] The structures the title refits each frame are those of moving, skinned geometry.
-:inferred
+:observed[one 330-second run] Refitting in place suits geometry that moves without changing its triangles, such as
+skinned meshes, which is what these updates are taken to be. :inferred
 
 Where the buffers lie in the title's address space:
 

@@ -314,6 +314,17 @@ z and w), and a hair program reads the pixel's depth from the z input. :observed
 `0x302` for every program shifts the inputs of the others: in one run it left most of the characters' hair undrawn,
 and reading the value from the `FSSM` block at `0x248` restored it. :observed[one run]
 
+The title draws window glass in two passes. `PS_AlphaPrepass` writes the glass's depth (`SV_Position.z`) into an
+`R32_FLOAT` colour target, and `PS_AlphaTransmission` then shades the pane with an `EQUAL` depth test.
+:observed[one frame] The prepass's code packs that output with `v_cvt_pkrtz_f16_f32` into a compressed (16-bit) export.
+:observed[one program] Kept at 16 bits, the value lets 59 of the pane's pixels pass the transmission pass's test; with
+the export's 32-bit sources written instead, all of them pass. :observed[one frame]
+
+:::open[What does a compressed export to a 32-bit target store on the console?]
+Rounding to 16 bits drops nearly the whole pane, which suggests the full value reaches the target on the console, but
+how the hardware writes a `v_cvt_pkrtz_f16_f32` export into an `R32_FLOAT` target is not established.
+:::
+
 #### Samplers written into the code
 
 An RDNA 2 sample or gather instruction takes its sampler as a four-dword descriptor (S#) in four consecutive scalar
@@ -351,7 +362,10 @@ appear at 232 sites in 16 programs. :observed[19,106 programs] One of them, read
 `meshlet_culling:CS_BatchCullMeshlets_Prev`: its occlusion test picks the mip of the hierarchical depth buffer
 (1024 × 512 `R32_FLOAT`, 10 mips) at which the meshlet's screen rectangle covers at most 4 × 4 texels, gathers those
 16 depths at that level and takes their minimum. :observed[one program] With the title's reversed depth the minimum is
-the farthest of the 16, the conservative value for an occlusion test. :inferred
+the farthest of the 16, the conservative value for an occlusion test. :inferred The other meshlet culler,
+`meshlet_culling:CS_BatchCullMeshlets`, tests with the same gathers. :observed[both programs] A translation that
+gathers at mip 0 whatever the level culls meshlets that are in view: in one run it left the walls of a large building
+undrawn in play, and they came back when the gathers read the level asked for. :observed[one run]
 
 :::open[What do the 268 unexplained sampler sites read?]
 A scan along every path of those mesh and vertex programs would tell whether they are register reuse or a third way of
@@ -510,6 +524,8 @@ blend, rasterizer, depth-bias and depth-stencil state. :observed[every graphics 
 Decoded so, the cache's blend, rasterizer and depth-stencil state equals that of the title's own pipeline for 1,165 of
 the 1,695 recorded in play (91% of the vertex-shader pipelines, 56% of the mesh-shader ones); every remaining
 difference is a state the cache has no record for (below), not a decoding error. :observed[one session of play]
+The title blends with its pixel programs' second output (dual-source blending, the `SRC1_COLOR` and `SRC1_ALPHA`
+factors) in 43,008 draws of a 240-second run. :observed[one run]
 
 ### Shaders outside the dictionaries
 

@@ -39,6 +39,13 @@ and leaf-rehydration programs, and the title registers them with the device at r
 command-list method #80 (see [Dispatches counted in threads](/concepts/console-compute-dispatch/#dispatches-counted-in-threads)).
 :observed[runs of the title]
 
+Updates go through the library's refit programs. `RefitBVH4` rewrites only the bounding boxes held in a structure's
+internal (box) nodes, leaving its triangle nodes as they are, and `CopyForBVHUpdate` copies nothing when its source
+and destination root views hold one address and its root constant 1 is 0, the form in which the title's update batches
+dispatch it. :observed[the two programs' code, and the addresses of one traced frame] In a steady stretch of play in
+one area, the title dispatches `RefitBVH4` and `ReloadTriangles` about 63 times a frame each, and the library's update
+programs about 200 times a frame in all. :observed[one area of one run]
+
 ## What the builder is given
 
 The builder takes the addresses of its results, sources and scratch as root views or inside a root-argument table of
@@ -59,6 +66,11 @@ all 85 top levels, 74,120 instances between them, used the array layout. :observ
 longer run of 330 seconds the title built 17,975 bottom levels and 1,159 top levels (1,108,673 instances between them),
 rehydrated 3,339 structures and made 1,193 calls to `CopyRaytracingAccelerationStructure`; none of the geometries it
 built was of the procedural (bounding-box) type, all were triangles. :observed[one 330-second run]
+The large top levels are built over many instances of fewer bottom levels: 3,255 instances of 790 distinct bottom
+levels in one, 1,388 of 101 in another, with instance transforms that scale by up to 512. :observed[the top levels
+built in one run] One of the instanced bottom levels holds 12 triangles and is placed, scaled, as slabs 512 units
+square and 1 unit deep side by side. :observed[one top level of one run] Twelve triangles are the six faces of a box.
+:inferred
 Most bottom-level builds update a structure rather than build it anew: in another 330-second run, 87,015 of 93,895
 bottom-level builds asked for an update (`PERFORM_UPDATE`), made through 7,684 batched build calls, beside 311
 rehydrate calls restoring 3,780 structures and 1,678 copies. :observed[one 330-second run] The builds named 509,553
@@ -148,6 +160,13 @@ raw barycentrics and a flag that ends the loop. :observed[the traversal loops of
 after each loop reads the hit's instance, geometry and primitive from the nodes those two addresses point at (see
 [The nodes](#the-nodes)). :observed[the same programs] The hit kinds are the front-face and back-face kinds of
 Direct3D 12 ray tracing. :inferred
+
+In two of the probe programs, `CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar` and
+`CS_IrradianceCache_GatherVBuffer_WithFar`, the any-hit and post-hit code makes 8 to 13 loads from the nodes for each
+hit, and those loads serve five values only: the instance's 24-bit ID (`InstanceID`), its contribution to the
+hit-group index, its index in the instance array, the hit's geometry index and its primitive index.
+:observed[the RDNA 2 code of the two programs] These are the five values a Direct3D 12 or Vulkan ray query returns
+for a committed hit. :inferred
 
 | Program | Traversal loops | Confidence |
 |---|---|---|

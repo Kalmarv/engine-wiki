@@ -1,6 +1,6 @@
 ---
 title: Compute dispatch sizes on the console (D3D12.X)
-description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
+description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList::Dispatch"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch
@@ -13,7 +13,7 @@ written for the extended (D3D12.X) device does not keep to that limit: it issues
 count is well past it, with Y and Z left at 1. The console runtime therefore accepts X counts above 65,535. :inferred
 
 This page records what one title does. The evidence is captures of the title's Direct3D 12.X calls in one in-game
-scene at 2560 × 1440, and runs of the title loading a saved game; every statement is observed on those, none proven.
+scene at 2560 × 1440, runs of the title loading a saved game, and counts of its calls in one area; every statement is observed on those, none proven.
 
 ## The dispatch past the limit
 
@@ -35,6 +35,23 @@ The split between the two dispatches moves from frame to frame (the first one's 
 which fits a per-pixel classification done earlier in the frame. Which test sorts the pixels, and whether the two
 counts always add up to the whole screen, has not been checked beyond the one frame.
 :::
+
+## How many dispatches a frame holds
+
+In a steady stretch of play in one area, a frame holds about 4,665 compute dispatches beside 4,766 draws.
+:observed[one area of one run] Most are small: the commonest size is a single thread group, `Dispatch(1, 1, 1)`, 377
+of the dispatches of one command-list batch, and one program alone is dispatched 411 times a frame with that size.
+:observed[one area of one run] The programs that animate characters account for much of the count, the hair-strand
+ones dispatched with 1 to 64 thread groups at a time:
+
+| Programs | Dispatches a frame | Confidence |
+|---|---|---|
+| Hair strands: `CS_InterpolateStrands`, `CS_SolvePerVertConstraint`, `CS_WavePerSplineConstraint`, `CS_CachePrevPosition` | about 794 | :observed |
+| Character skinning: `CS_PedStandardSkinning_*`, `SkinningDefaultVelocity`, `CS_UpdatePosePosition` | about 805 | :observed |
+| Small matrix products: `CS_SmallMatMulOperation`, `CS_VecMatMulAlignedOperation` | about 395 | :observed |
+
+The rows are counted over the same stretch. :observed[one area of one run] The matrix programs, run beside the
+skinning ones, are taken to evaluate learned deformers of the characters. :inferred
 
 ## Dispatches counted in threads
 

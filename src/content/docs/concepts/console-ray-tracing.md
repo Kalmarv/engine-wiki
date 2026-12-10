@@ -59,6 +59,13 @@ all 85 top levels, 74,120 instances between them, used the array layout. :observ
 longer run of 330 seconds the title built 17,975 bottom levels and 1,159 top levels (1,108,673 instances between them),
 rehydrated 3,339 structures and made 1,193 calls to `CopyRaytracingAccelerationStructure`; none of the geometries it
 built was of the procedural (bounding-box) type, all were triangles. :observed[one 330-second run]
+Most bottom-level builds update a structure rather than build it anew: in another 330-second run, 87,015 of 93,895
+bottom-level builds asked for an update (`PERFORM_UPDATE`), made through 7,684 batched build calls, beside 311
+rehydrate calls restoring 3,780 structures and 1,678 copies. :observed[one 330-second run] The builds named 509,553
+opaque and 10,290 non-opaque triangle geometries, the rehydrated structures 7,437 and 1,750. :observed[one 330-second run] The 7,014 top-level
+builds held 6,724,377 instances between them; 1,415 asked for fast tracing and none for fast building.
+:observed[one 330-second run] The structures the title refits each frame are those of moving, skinned geometry.
+:inferred
 
 Where the buffers lie in the title's address space:
 

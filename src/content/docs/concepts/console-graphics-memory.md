@@ -124,8 +124,12 @@ minimum LOD clamp. :observed[one run] The title thus limits what a shader may re
 clamp. :inferred
 
 Depth textures of different shapes are placed at one address: a 768 × 768 texture of 6 slices, then a 2048 × 2048
-one, at the same place. :observed[one launch] The two are shadow maps sharing memory, the six-slice one for a point
-light. :inferred
+one, at the same place. :observed[one launch] In another run three shapes share one address, all placed with format 53,
+`R16_TYPELESS`: 2048 × 2048 with one slice, 1024 × 1024 with three and 768 × 768 with six, with smaller tiers placed
+the same way, and the title keeps shader-resource, unordered-access and depth-stencil views of all of them alive at
+once. :observed[one run] They are shadow maps sharing memory, the six-slice one for a point light. :inferred A reader
+that keeps one image per address cannot hold them: a three-slice image there has no slices 3 to 5 for the six-slice
+view to draw into. :inferred
 
 Some of its 3D textures are deeper than 256 slices. The compute programs `CS_Gather_Classified_9` and
 `CS_Gather_Classified_11` read two of 60 × 34 × 512 texels with one mip, one `R16_UNORM` and one `R16_SFLOAT`.

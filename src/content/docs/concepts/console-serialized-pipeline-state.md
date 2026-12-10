@@ -304,6 +304,16 @@ Re-Z is thus chosen for exactly the programs that write a depth that may only mo
 less). :observed[the 10 programs] The title tells the command list when such a program is bound (see
 [method #75](/concepts/console-command-lists/#method-75)).
 
+`SPI_PS_INPUT_ADDR` says which inputs the hardware loads into a pixel program's vector registers when it starts, in a
+fixed order: bit 1 the perspective-correct interpolation weights at the pixel centre, bits 8 to 11 the position's x, y,
+z and w, among others; a program's input registers are numbered by the bits that are set.
+:sourced[Linux amdgpu: gc_10_3_0_sh_mask.h] The value differs from program to program. `0x302` (centre weights, x and
+y) is the most common, but 56.5 % of the title's pixel shaders carry another value. :observed[the pixel shaders of the
+title's shader pack] The character G-buffer programs of one pass, 15 of 15, use `0xB02` (adding w) or `0xF02` (adding
+z and w), and a hair program reads the pixel's depth from the z input. :observed[one frame] A translation that assumes
+`0x302` for every program shifts the inputs of the others: in one run it left most of the characters' hair undrawn,
+and reading the value from the `FSSM` block at `0x248` restored it. :observed[one run]
+
 #### Samplers written into the code
 
 An RDNA 2 sample or gather instruction takes its sampler as a four-dword descriptor (S#) in four consecutive scalar

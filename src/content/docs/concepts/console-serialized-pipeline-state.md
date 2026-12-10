@@ -357,6 +357,12 @@ register reused across paths. :inferred The shadow-mask program
 `shadowmask:CS_GenerateShadowMasks_Checkerboard_NoHair` takes all 34 of its depth comparisons (of 95 sample sites)
 through constant compare samplers. :observed[one program]
 
+The samplers that are not written into the code sit in descriptor heaps, and the title creates them through the
+extended device's `CreateSamplerX` (device method #61), which takes a 108-byte `D3D12XBOX_SAMPLER_DESC` rather than
+the 52-byte `D3D12_SAMPLER_DESC` of PC. :observed[the calls of one run] One run makes 54 such calls; among them are
+anisotropic samplers with wrap addressing, which serve the wall materials of the two areas that were looked at: read
+as clamped point samplers with no mips, they streak those walls. :observed[the 54 calls of one run; two areas]
+
 **Gathers at a level.** `image_gather4_l` and `image_gather4_l_o`, which gather four texels at an explicit mip level,
 appear at 232 sites in 16 programs. :observed[19,106 programs] One of them, read in full, is the meshlet culler
 `meshlet_culling:CS_BatchCullMeshlets_Prev`: its occlusion test picks the mip of the hierarchical depth buffer

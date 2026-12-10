@@ -167,6 +167,16 @@ The same 2,734 compute shaders split by wave size and thread-group size as follo
 
 Some 32-thread groups run as wave64, so half of each of their waves has no thread. :inferred
 
+A wave64 program whose group is one wave can pass values through LDS between the two halves of the wave.
+`CS_DensityShadowMapMips` runs groups of 8 × 8 × 1 threads as one 64-lane wave; its lanes write the mips they compute
+into LDS, and the lanes of the lower half then read what the upper half wrote, lane n the value of lane n + 32.
+:observed[its code, read as translated] With the whole group in one wave, nothing but the wave's own order of
+instructions needs to separate those writes from the reads. :inferred With the program run as two 32-lane halves and no
+barrier between the writes and the reads, `CS_Gather_Classified_9` and `_11`, which march through the
+title's froxel volumes (see [Graphics memory on the console](/concepts/console-graphics-memory/)), took 6.3 and 5.5
+times as long, 7.26 against 1.15 ms and 4.83 against 0.88 ms a frame. :observed[two runs of one area of the title]
+The marches take longer because a wrong density shadow map gives them shorter steps. :inferred
+
 The pack also holds 9,282 mesh shaders as console code, and they all have one shape:
 
 | What | Where | Confidence |

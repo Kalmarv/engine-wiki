@@ -1,6 +1,6 @@
 ---
 title: Graphics memory on the console (Xbox Series)
-description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, the nine memory slots that table sizes, a pool of 64 KiB physical pages for its textures, how many textures it keeps, and its 512-slice 3D textures."
+description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, the nine memory slots that table sizes, a pool of 64 KiB physical pages for its textures and the commands that map its pages, a pool its transient render targets share, its 32-bit graphics window, how it creates resources, how many textures it keeps, and its 512-slice 3D textures."
 sources:
   - title: "Windows documentation: memory protection constants"
     url: https://learn.microsoft.com/en-us/windows/win32/memory/memory-protection-constants
@@ -183,6 +183,147 @@ as with the full depth, and lowering the cap to 256 steps shortened `CS_Gather_C
 :observed[runs of one title with the depth cut to 256] Anything that stands in for the console's textures must
 therefore keep a 3D texture's full depth. :inferred
 
+## How the page pool maps its pages
+
+The pool's code reads the same pages at three ranges of address space. At start it allocates the pool's physical
+pages, maps all of them in order at a range of their own (reserved with `0x20402000`, `MEM_RESERVE` and the 64 KiB page
+flags, protection `0x2004`), and registers that range and its page count with the device through device method #74.
+It never unmaps them there. That range is the pool base that every `CopyPageMappingsBatchX` call names.
+:observed[the title's code] An outside project names method #74 `RegisterPagePoolX`. :sourced[XCL]
+The other two ranges are a CPU view and a GPU view of the same size. A page the pool gives out is mapped into one or
+both of them at the same offset. Wherever the title creates a placed resource or a buffer's view at an address in the
+CPU view, it moves the address into the GPU view by the difference of the two bases. :observed[the title's code] The
+two views are the pair of 24 GiB reservations described [below](#on-series-s). :inferred A page given to both views
+thus stands at three addresses at once, as the pages traced above do. :inferred
+
+Code that needs pages mapped or unmapped does not call the kernel itself. It appends 32-bit commands to a batch, and
+one function (RVA `0xF2C470`) carries out a whole batch under the pool's lock. :observed[the title's code]
+
+| Bits of a command | Field | Confidence |
+|---|---|---|
+| 29 to 31 | the operation, 0 to 5; higher values are skipped | :observed[the title's code] |
+| 8 to 28 | the first page, as an index of 64 KiB pages into the views | :observed[the title's code] |
+| 0 to 7 | the page count less one, so 1 to 256 pages | :observed[the title's code] |
+
+| Operation | Pool pages | CPU view | GPU view | Confidence |
+|---|---|---|---|---|
+| 0 | taken from the free list | mapped | mapped | :observed[the title's code] |
+| 1 | taken from the free list | mapped | — | :observed[the title's code] |
+| 2 | taken from the free list | — | mapped | :observed[the title's code] |
+| 3 | returned to the free list | unmapped | unmapped | :observed[the title's code] |
+| 4 | returned to the free list | unmapped | — | :observed[the title's code] |
+| 5 | returned to the free list | — | unmapped | :observed[the title's code] |
+
+Every operation that unmaps also gives the pages back, so no operation drops a page's CPU mapping and keeps the page.
+:observed[two separate readings of the function] The free list is a singly linked list of 21-bit pool indices packed
+three to a 64-bit word, ended by `0x1FFFFF`; the pages' physical frame numbers are packed the same way. Each page of
+the views also has a 64-bit state word, whose bit 63 says the page is mapped in the GPU view and bit 62 in the CPU
+view. :observed[the title's code]
+Once it has released the lock, the function makes the CPU-view changes in one `XMemMapPhysicalPagesScatter` call,
+sorted by address with repeats dropped. It makes the GPU-view changes in one `CopyPageMappingsBatchX` call: one batch
+per command, with one range per page when it maps and a single empty range of the command's length when it unmaps.
+:observed[the title's code]
+
+### What a streamed resource asks for
+
+A streamed resource comes to the pool as a resource map, which lists its chunks, virtual ones first:
+:observed[the title's code]
+
+```layout
+title: Resource map
+size: "0x18 + 24 per chunk"
+note: Read by the functions that map and unmap a streamed resource in the page pool.
+fields:
+  - {at: 0, size: 1, type: u8, name: virtual chunk count, level: observed}
+  - {at: 1, size: 1, type: u8, name: physical chunk count, level: observed}
+  - {at: 2, size: 2, type: u16, name: tail count, level: inferred, note: "when not 0, unmapping trims the tail of the virtual chunks in 4 KiB units"}
+  - {at: 8, size: 8, type: u64, name: virtual base, level: observed, note: "set to the first chunk's address once it is mapped"}
+  - {at: 24, size: "24 per chunk", type: "chunk[]", name: chunks, level: observed, note: "per chunk: its address at +0, its size at +8"}
+```
+
+The virtual chunks are the part of a resource the CPU works with and the physical chunks the part the GPU reads, as in
+the engine's resources on PC. :inferred
+
+- Before it maps anything, the code adds up what the resource will take: chunks under 64 KiB rounded to 4 KiB with their
+  total rounded to 64 KiB, the others each rounded to 64 KiB. If that and the bytes already mapped come to more than a
+  budget, it raises an out-of-memory flag and maps nothing. The budget is 6,236 MiB on a Series X and 3,977 MiB on a
+  Series S. :observed[the title's code] 6,236 MiB is the pool of 99,776 pages traced above, so the budget is the pool's
+  size. :inferred
+- A chunk of `0xF002` bytes or more gets a run of pages from a buddy allocator, its page count rounded up to a power of
+  two. It is mapped with operation 1 if it is virtual and operation 0 if it is physical, so every physical chunk is
+  mapped for the CPU as well. :observed[the title's code]
+- A chunk of up to `0xF001` bytes (61,441) gets 4 KiB units in a 64 KiB page it shares with other small chunks. A new
+  shared page is mapped with operation 0, a chunk placed in a page that is already mapped needs no command, and the page
+  is unmapped with operation 3 once its last unit is freed. :observed[the title's code]
+- When a large chunk is unmapped, the operation comes from its page's two state bits: 3 if the page is mapped in both
+  views, 4 if only in the CPU's, 5 if only in the GPU's. :observed[the title's code]
+
+When the title has DirectStorage decompress data into an address in the GPU view whose page is mapped there, it gives
+the request that page's physical frame numbers and the offset into the first page, and sets request option `0x200000`.
+Uncompressed reads, and destinations outside the GPU view, name a CPU address instead. :observed[the title's code] The
+option tells DirectStorage to write to physical pages, so the data reaches the GPU's pages with no CPU mapping. :inferred
+
+:::open[Does anything map pool pages for the GPU only?]
+Operations 2 and 5 exist, and unmapping handles pages mapped only in the GPU view. But the mapping of a resource map
+never uses operation 2, and one method takes its operation from its caller, whose callers have not been read.
+:::
+
+## Transient render targets
+
+Render targets and buffers that live for only part of a frame share a second pool of physical pages: 11,360 pages of
+64 KiB (710 MiB) on a Series X and 4,752 (297 MiB) on a Series S, allocated at start.
+:observed[two separate readings of the title's code] The title lays them out in this pool when it builds the set:
+:observed[the title's code]
+
+- It takes each resource's size and alignment and rounds every size to the largest alignment, at least 64 KiB. It then
+  sweeps the passes from the first to the last to find the most pages alive at once, which must fit in the pool.
+- It reserves one range of address space as large as all the resources together (`0x20402000`, protection `0x2404`)
+  and gives each resource its own part of it, so no two transient resources share an address.
+- Pass by pass, each resource that starts there takes its pages one at a time from a map of the pool with one byte per
+  page, searched next-fit from a cursor that moves on. Each page is mapped at the resource's address with a call for
+  that one page, and the resource is then created there with `CreatePlacedResourceX1`. Each resource that ends at a
+  pass gives its pages back, so that later passes' resources take them at their own addresses.
+- For every pair of resources that share a page, each is recorded in a list kept with the other.
+
+Resources that share memory in this pool therefore never share an address, and one resource's pages lie scattered over
+the pool rather than in a run. :inferred The lists of resources that share pages serve the barriers between them.
+:inferred
+
+## The 32-bit graphics window
+
+At device start the title reserves one placeholder range in the 32-bit graphics address space and splits it into five.
+It replaces each part with 64 KiB pages, maps them from one allocation of physical pages, and creates one buffer
+resource over regions 2 to 4 that allows unordered access and indirect arguments (resource flags `0x20004`).
+:observed[the title's code]
+
+| Region | Size | Protection | What it holds | Confidence |
+|---|---|---|---|---|
+| 0 | the persistent descriptors | `0x1004`: cached, GPU read-only | the shader-visible CBV, SRV and UAV descriptor heap, whose free descriptors hold its free list in place | :observed[the title's code] |
+| 1 | the dynamic descriptors | `0x1404`: write-combined, GPU read-only | the rest of the same heap | :observed[the title's code] |
+| 2 | 32 chunks of 256 KiB (8 MiB) by default | `0x8404`: write-combined, with GPU bit `0x8000` | a ring the title writes into directly: uploads of buffers and textures under 256 KiB, and the argument buffers of its indirect draws and dispatches of every kind | :observed[the title's code] |
+| 3 | from a setting | `0x2404`: write-combined, GPU read-write | not established | :observed[the title's code] |
+| 4 | from a setting | `0x2004`: cached, GPU read-write | not established | :observed[the title's code] |
+
+## How resources are created
+
+One function creates the title's textures and buffers, and it takes one of six paths. :observed[the title's code]
+
+| Path | When | How | Confidence |
+|---|---|---|---|
+| Wrap | the caller supplies a resource | the resource is kept as it is | :observed[the title's code] |
+| Upload and readback | a staging resource the CPU writes or reads | a committed buffer in an upload or readback heap; textures of 256 KiB and more are uploaded through one | :observed[the title's code] |
+| Streamed texture | a flag in the texture's description | placed at its address with the 64 KiB swizzle layout `0x10A`, in the shader-resource layout | :observed[the title's code] |
+| Shader-only texture | read by shaders only, untracked and not CPU-accessible | memory only, with no resource object; one is created later only if asked for | :observed[the title's code] |
+| Displayable | a front buffer | a committed resource in a default heap with `ALLOW_DISPLAY` | :observed[the title's code] |
+| Placed | anything else | placed at the caller's address or in a heap of the slots above; depth targets with a flag get their own heap of 2 MiB pages | :observed[the title's code] |
+
+When the title locks a buffer it often skips `Map`. A buffer that has an address and no resource object is written
+through a pointer, its lock records no resource, and unlocking it does nothing. Where it does call `Unmap`, none of the
+15 callers read gives a written range. :observed[the title's code] Some code keeps writing through the pointer after
+unlocking: the video player registers locked frame buffers and fills them later. Cached memory the CPU has written is
+flushed line by line with `clwb` by a helper with 21 callers. :observed[the title's code] A stand-in that copies data to
+the GPU at `Unmap` therefore misses most of what the title writes. :inferred
+
 ## On Series S
 
 A title launched as a Series S, with 8,192 MiB of title memory, reserves a 16 GiB range with
@@ -192,6 +333,22 @@ The title's start-up code makes this reservation on either console, 16 GiB on a 
 a pair: one range for the CPU (`XMemVirtualAlloc` with flags `0x21` and protection `0x04`) and one of the same size for
 the GPU (flags `0x3`, protection `0x801`, no access for either). :observed[the title's memory start-up code] The ranges
 are address space only; they are the kind of reserved range the title later maps its physical pages into. :inferred
+
+The title asks the console its device type once (`XSystemGetDeviceType`), keeps whether it is 6, and treats that as a
+Series S; 60 functions of its code read the answer. :observed[the title's code] Those that size memory give these
+figures:
+
+| What | Series X | Series S | Confidence |
+|---|---|---|---|
+| The CPU and GPU views of the page pool, each | 24 GiB | 16 GiB | :observed[the title's code] |
+| The page pool's mapping budget | 6,236 MiB | 3,977 MiB | :observed[the title's code] |
+| The transient render-target pool | 710 MiB | 297 MiB | :observed[the title's code] |
+| The shared pool for game objects | none | 220 MiB | :observed[the title's code] |
+
+Other pools that the same answer sizes shrink by a third to a half, among them one of 500 MiB that becomes 250 MiB.
+:observed[the title's code] The shared pool is itself a pool of 64 KiB physical pages, with no address range mapped at
+start. A page is mapped, one page per call, when its reference count goes from 0 to 1, and pages whose count falls
+back to 0 are unmapped in batches of up to 512. :observed[the title's code]
 
 :::open[What do the other bits of the heap protections and allocation types mean?]
 The meanings above come from an outside project's reading of the console's flags, not from a console document. Why

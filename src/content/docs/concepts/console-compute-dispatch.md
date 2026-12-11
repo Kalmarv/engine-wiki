@@ -13,7 +13,9 @@ written for the extended (D3D12.X) device does not keep to that limit: it issues
 count is well past it, with Y and Z left at 1. The console runtime therefore accepts X counts above 65,535. :inferred
 
 This page records what one title does. The evidence is captures of the title's Direct3D 12.X calls in one in-game
-scene at 2560 × 1440, runs of the title loading a saved game, and counts of its calls in one area; every statement is observed on those, none proven.
+scene at 2560 × 1440, runs of the title loading a saved game, counts of its calls in one area, and targeted static
+decompilation of its skinning and hair routines cross-checked against machine code. These checks do not establish
+behaviour across all titles or builds.
 
 ## The dispatch past the limit
 
@@ -56,10 +58,37 @@ skinning ones, are taken to evaluate learned deformers of the characters. :infer
 The skinning programs write into two buffers the title sets up once at start, from the effect `ped_skinning_cs`: one
 of 6,553,600 four-byte elements (25 MiB) and one of 13,107,200 (50 MiB), each kept with its capacity and a cursor set
 to 0. It also maps 19 vertex-format keys to 13 skinning passes there. :observed[the title's start-up code for skinning]
-The cursors hand out the room each skinned mesh writes, and many meshes, each of its own vertex format, writing into
-two shared buffers fits the hundreds of skinning dispatches a frame. :inferred The hair programs come from the effects
+The output-slice allocator rounds each requested size up to 16 bytes and advances a separate cursor in each of these
+two pools. :observed[targeted static decompilation and machine-code cross-check] Many meshes, each of its own vertex
+format, writing into two shared buffers fits the hundreds of skinning dispatches a frame. :inferred
+The hair programs come from the effects
 `smh_sim_0` to `smh_sim_7`, `smh_gen_*` and `smh_modify`, and the programs that skin geometry for ray tracing from
 `bvh_skinning` and `bvh_skinning_smh`. :observed[the title's start-up code for hair and ray tracing]
+
+### Skinning job lists
+
+In the checked producer and consumer routines, ped skinning uses 144-byte linked job records, with chains inserted
+into three sets of 13 head pointers. :observed[targeted static decompilation and machine-code cross-check]
+The checked callers select set 0, 1 or 2 according to work class; interpreting the sets as successive frames is not
+substantiated by those callers. :observed[targeted static decompilation and machine-code cross-check]
+
+The consumer walks all 13 buckets of the selected set. For each job it selects a technique and pass using the bytes
+at `+0x8c` and `+0x8d`, binds a 96-byte payload at `+0x20` and additional per-job state, and dispatches
+`ceil(count / 32) × 1 × 1`, using the count at `+0x84`.
+:observed[targeted static decompilation and machine-code cross-check] The high bit of the flag at `+0x88` requests a
+second sweep after resource-state operations, with a distinct shader selection and a group count at `+0x6c`.
+:observed[targeted static decompilation and machine-code cross-check]
+
+### Hair solver step budgets
+
+In the checked hair work-registration routine, an unsigned atomic maximum over active records' bytes at `+0xe5`
+updates a shared step byte. The solver clamps the shared step count to 120 and checks individual records' step
+budgets. :observed[targeted static decompilation and machine-code cross-check]
+
+:::open[What determines each hair record's step budget?]
+The inputs that determine the per-record budget have not been verified. The skinning and hair scheduling checks
+do not establish whether dispatches can safely be fused or whether fusion would improve performance.
+:::
 
 ## Dispatches counted in threads
 

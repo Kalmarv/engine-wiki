@@ -1,6 +1,6 @@
 ---
 title: Graphics memory on the console (Xbox Series)
-description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, a pool of 64 KiB physical pages for its textures, how many textures it keeps, and its 512-slice 3D textures."
+description: "How a console title gets the memory its GPU reads: heaps committed with console page protections, among them one write-combined heap of 2,199 MiB sized from a budget table in its executable, the nine memory slots that table sizes, a pool of 64 KiB physical pages for its textures, how many textures it keeps, and its 512-slice 3D textures."
 sources:
   - title: "Windows documentation: memory protection constants"
     url: https://learn.microsoft.com/en-us/windows/win32/memory/memory-protection-constants
@@ -35,8 +35,9 @@ ranges it has reserved. :sourced[XCL]
 | Allocation type `0x20400000` | both together, which the console reads as its 64 KiB pages | :sourced[XCL] |
 
 This page records what one title does. The evidence is its memory calls over the first two minutes or so of a few
-launches, traced at the calls: every measured statement is observed, none proven. Only the budget tables, read from
-its executable, are proven.
+launches, traced at the calls, and the code of its executable that sets up its memory, read function by function:
+every measured statement and every reading of a function is observed, none proven. Only the budget tables, read from
+its executable in full, are proven.
 
 ## The GPU heaps
 
@@ -83,7 +84,8 @@ count is a whole number of MiB. :proven[both tables read in full]
 
 The second table is the one the launches on this page use: its entry 3 is the size of the 2,199 MiB write-combined
 heap to the byte, and its entry 6 matches the 596 MB heap. Its total, 13,312 MiB, is 13 GiB. The first table, smaller in
-every non-zero entry, is the Series S budget. :inferred
+every non-zero entry, is the Series S budget. :inferred The title's start-up code picks it when the console reports
+itself as a Series S, and the other one otherwise. :observed[the title's memory start-up code]
 
 The title reads the table when it sizes its memory. With the second table changed in memory before the title ran,
 entry 3 lowered to 1,536 MiB and entry 8 to 5,120 MiB with the total to match, the title stopped at a breakpoint
@@ -92,10 +94,48 @@ instruction in its own code (exception `0x80000003` at RVA `0x2219650`); with on
 Entry 3 thus sizes the write-combined heap, and a smaller heap leaves the title short of memory there, while a budget
 of 4,722 MiB in entry 8 does not stop it over that span. :inferred
 
-:::open[What does each entry of the budget tables fund?]
-Only entry 3 has been tied to a heap by an experiment, and entry 6 by its size. What entries 1, 5, 7, 8 and 9 size has
-not been established, nor why the first table's total (8,572 MiB) is above the 8,192 MiB of title memory a Series S
-launch has.
+### The nine memory slots
+
+At start the title copies entries 1 to 9 of the chosen table, without the total, into the sizes of nine memory slots,
+numbered 0 to 8, so entry *n* sizes slot *n* − 1. It then commits a heap for each of slots 0, 2, 4 and 5, every one
+with `MEM_RESERVE | MEM_COMMIT` and the 2 MiB page flag (`0x20003000`), and keeps a table of nine allocators, one per
+slot, through which the rest of its code allocates. :observed[the title's memory start-up code]
+
+| Slot (entry) | Second table | What the start-up code does with it | Confidence |
+|---|---|---|---|
+| 0 (1) | 1,172 MiB | commits a heap with protection `0x22004` (cached, GPU read-write, coherent); it is the title's default heap, behind its `operator new`, and holds GPU buffers the CPU reads back | :observed[the title's code] |
+| 1 (2), 3 (4) | 0 | nothing; slot 3's allocator is slot 1's | :observed[the title's code] |
+| 2 (3) | 2,199 MiB | commits the write-combined heap, protection `0x2404`; GPU buffers and textures the CPU does not read back | :observed[the title's code] |
+| 4 (5) | 563 MiB | commits a heap with protection `0x22004`, with the same allocator as slot 5 | :observed[the title's code] |
+| 5 (6) | 596 MiB | commits a heap with protection `0x22004`; the title's fixed-size pools of game objects, from 1,005 call sites in 995 functions | :observed[the title's code] |
+| 6 (7) | 1,147 MiB | nothing at start | :observed[the title's code] |
+| 7 (8) | 7,218 MiB | nothing at start; a later function allocates it as 64 KiB physical pages, maps them with protection `0x2004` and registers them with the device as a page pool | :observed[the title's code] |
+| 8 (9) | 417 MiB | nothing at start | :observed[the title's code] |
+
+The protections and the 2,199 and 596 MiB sizes match the heaps traced at launch above. :observed[two launches] Slot 7
+is thus the [physical-page pool](#textures-and-the-physical-page-pool) the textures stream into, and slots 6 and 8 are
+budget kept for memory the title gets some other way. :inferred
+
+Which slot a GPU buffer or texture goes to is decided by one allocator function from two bits of the byte at `+0x10` of
+the resource object: a value of 0 or 1 in its low two bits places the resource in slot 2, 2 or 3 in slot 0. The two
+bits above them are the CPU's access, bit 3 for writing and bit 4 for reading. :observed[the title's allocator and the
+functions that free its resources] The title's readback buffers (named `CpuReadBackShaderResourceBuffer`, kept one or
+three deep) are made with the value 2 and so lie in slot 0, which the CPU reads cached. :observed[the title's code]
+When slot 2 has no room, the allocator does not fall back to slot 0: it calls an out-of-memory handler at RVA
+`0x2219620` and returns nothing, and the callers then stop at a breakpoint instruction. :observed[the title's code] The
+stop at `0x2219650` with entry 3 lowered, above, is this path. :inferred
+
+On a Series S the title has a further switch, `+disableSharedPools`. Without it, it backs its game-object pools from a
+shared pool of 220 MiB of CPU-only memory; with it, it moves 115 MiB from slot 4 and 220 MiB from slot 7 into slot 5
+(79, 593 and 4,502 MiB). :observed[the title's memory start-up code] Its executable holds no other memory switches than
+this, `+enableSharedPools` (which has no effect on a Series X) and `+randomDebugMemoryFilling`.
+:observed[a scan of the executable's strings]
+
+:::open[What do slots 4, 6 and 8 fund?]
+Slot 4 is committed with the same flags and allocator as slot 5 but has one direct caller, a function that queries every
+slot; the code that reaches it through a slot number held in a variable has not been read. Slots 6 and 8 are not
+committed at start, and what draws on their budget has not been established, nor why the first table's total
+(8,572 MiB) is above the 8,192 MiB of title memory a Series S launch has.
 :::
 
 ## Textures and the physical-page pool
@@ -147,9 +187,11 @@ therefore keep a 3D texture's full depth. :inferred
 
 A title launched as a Series S, with 8,192 MiB of title memory, reserves a 16 GiB range with
 `VirtualAlloc(NULL, 0x400000000, 0x20402000, 0x04)`: `MEM_RESERVE` with the 64 KiB page flags (`0x20400000`) and a
-plain `PAGE_READWRITE` protection, with no GPU-access bits and nothing committed. :sourced[XCL #3653] The range is
-twice the title memory, so it is address space only; it is the kind of reserved range the title later maps its
-physical pages into. :inferred
+plain `PAGE_READWRITE` protection, with no GPU-access bits and nothing committed. :sourced[XCL #3653]
+The title's start-up code makes this reservation on either console, 16 GiB on a Series S and 24 GiB on a Series X, as
+a pair: one range for the CPU (`XMemVirtualAlloc` with flags `0x21` and protection `0x04`) and one of the same size for
+the GPU (flags `0x3`, protection `0x801`, no access for either). :observed[the title's memory start-up code] The ranges
+are address space only; they are the kind of reserved range the title later maps its physical pages into. :inferred
 
 :::open[What do the other bits of the heap protections and allocation types mean?]
 The meanings above come from an outside project's reading of the console's flags, not from a console document. Why

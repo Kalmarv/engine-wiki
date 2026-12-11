@@ -79,6 +79,16 @@ builds held 6,724,377 instances between them; 1,415 asked for fast tracing and n
 :observed[one 330-second run] Refitting in place suits geometry that moves without changing its triangles, such as
 skinned meshes, which is what these updates are taken to be. :inferred
 
+The title's own code around the builder groups at most 16 structures into one batched build or rehydrate call. For a
+bottom-level batch it gives each structure the build's scratch or the update's scratch, as its geometry record asks,
+rounded up to 256 bytes, and it starts a new call early when the next structure's scratch would not fit in the scratch
+range it was given. An update names the structure as both its source and its destination and sets `PERFORM_UPDATE`
+(`0x20`) in the build flags, so the structure is refitted in place. :observed[the title's code that calls the builder]
+The counts above fit the cap: 93,895 bottom-level builds in 7,684 calls is about 12 a call, and 1,472 structures in 113
+calls about 13. :observed[one 330-second run, and 53 seconds of another] The same code keeps a graphics-queue and an
+async-compute version of each call (build, compaction copy and rehydrate), which differ only in the command-list
+context they record into. :observed[the title's code that calls the builder]
+
 Where the buffers lie in the title's address space:
 
 | Buffers | Where | Confidence |

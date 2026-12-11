@@ -53,6 +53,14 @@ ones dispatched with 1 to 64 thread groups at a time:
 The rows are counted over the same stretch. :observed[one area of one run] The matrix programs, run beside the
 skinning ones, are taken to evaluate learned deformers of the characters. :inferred
 
+The skinning programs write into two buffers the title sets up once at start, from the effect `ped_skinning_cs`: one
+of 6,553,600 four-byte elements (25 MiB) and one of 13,107,200 (50 MiB), each kept with its capacity and a cursor set
+to 0. It also maps 19 vertex-format keys to 13 skinning passes there. :observed[the title's start-up code for skinning]
+The cursors hand out the room each skinned mesh writes, and many meshes, each of its own vertex format, writing into
+two shared buffers fits the hundreds of skinning dispatches a frame. :inferred The hair programs come from the effects
+`smh_sim_0` to `smh_sim_7`, `smh_gen_*` and `smh_modify`, and the programs that skin geometry for ray tracing from
+`bvh_skinning` and `bvh_skinning_smh`. :observed[the title's start-up code for hair and ray tracing]
+
 ## Dispatches counted in threads
 
 The ray-tracing builder library the title ships (see

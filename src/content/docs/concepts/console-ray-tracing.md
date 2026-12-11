@@ -9,8 +9,8 @@ instead build them with a library of its own, `XboxBvhBuilder.dll`, which runs t
 command lists. :inferred
 
 This page records what one title does. The evidence is the title's install, its executable's import table, traces of
-its builder calls (among them two over 150 and 300 seconds of play) and the RDNA 2 code of its shader pack and of the
-builder library; every statement is observed, none proven.
+its builder calls (among them two over 150 and 300 seconds of play), the RDNA 2 code of its shader pack and of the
+builder library, and the DXIL and CPU code of that library; every statement is observed, none proven.
 
 ## The builder library
 
@@ -55,9 +55,9 @@ description as a 32-byte record: the vertex buffer address at 0, the index buffe
 geometry's 3 × 4 transform at 16, which it loads only when that address is not zero.
 :observed[the RDNA 2 code of one construction program of the library] Most index buffers are given with
 format 53, `DXGI_FORMAT_R16_TYPELESS`, rather than a typed index format: 1,320 of the 1,504 bottom-level geometries
-logged in one trace, the other 184 with format 57, `R16_UINT`. :observed[one 300-second trace] A builder that accepts
-only the typed formats of PC Direct3D 12 (`R16_UINT`, `R32_UINT`) thus refuses most of the title's geometry unless
-format 53 is read as 16-bit indices. :inferred
+logged in one trace, the other 184 with format 57, `R16_UINT`. :observed[one 300-second trace] Format 53 does not
+hold a plain list of 16-bit indices: the library reads it as a packed, clustered index format of its own (see
+[Packed index buffers](#packed-index-buffers)). :observed[the code of the library's `ReloadTriangles` program]
 
 Each top-level build gives its instances as one contiguous array of instance descriptions
 (`D3D12_ELEMENTS_LAYOUT_ARRAY`), never as an array of pointers to them: over 53 seconds in the world, 113 batched build
@@ -93,6 +93,33 @@ Where the buffers lie in the title's address space:
 The CPU never touches the pages of that reserved range that hold the scratch and these vertex buffers.
 :observed[one 300-second trace] Their contents are written by the GPU alone, the scratch by the builder and the vertex
 buffers by the title's own compute programs, such as skinning. :inferred
+
+### Packed index buffers
+
+The library's `ReloadTriangles` program, which rewrites the triangles of a structure from its geometry's buffers,
+takes a branch of its own for index format 53. :observed[the program's DXIL] In that branch it tests bit 15 of the
+geometry's vertex stride, loads 12 bytes from the start of the index buffer, and finds each triangle's three vertices
+through 7-bit fields of a packed word, at bits 0, 7 and 14, each selecting a 16-bit entry of a table of vertex
+indices. :observed[the program's DXIL] Read together, the buffer is a 12-byte header (a cluster count and a
+primitive count), 16-byte cluster descriptions, one 32-bit word per triangle holding its cluster from bit 21 and its
+three cluster-local vertices, and per cluster a table that maps local vertices to the geometry's 16-bit vertex
+indices. :inferred
+
+| Field | Meaning | Confidence |
+|---|---|---|
+| Vertex stride, bit 15 | set: the triangle's winding is reversed (its first and third vertices swap); the stride is the low 15 bits | :inferred |
+| Vertex stride, as given | some geometries of the title give strides with bit 15 set, such as `0x8008` (32,776) | :observed[runs of the title] |
+| Vertex format 16, `R32G32_FLOAT` | in one branch the program reads 16 bytes at 32 and at 16 bytes before the vertex buffer, which fits a dequantising origin and scale for positions packed as 24, 24 and 16 bits | :inferred |
+
+On the CPU side, the library turns a geometry's vertex format into a code of its own through a switch of 13 DXGI
+formats: 6, 10, 11, 13, 16, 24, 28, 31, 34, 35, 37, 49 and 51. :observed[the library's code] These are the 13 vertex
+formats Direct3D 12 ray tracing accepts at tier 1.1, from `R32G32B32_FLOAT` down to `R8G8_SNORM`. :inferred
+
+:::open[Is the packed index layout complete?]
+The 7-bit fields, the 16-bit vertex table and the 12-byte header are read from the reload program's code; what the
+16 bytes of a cluster description hold, and whether the construction program reads format 53 the same way, have not
+been checked against decoded geometry.
+:::
 
 ## Rehydrated structures
 

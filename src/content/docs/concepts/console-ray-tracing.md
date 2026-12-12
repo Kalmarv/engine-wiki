@@ -1,6 +1,6 @@
 ---
 title: Ray-tracing acceleration structures on the console (Xbox Series)
-description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, how the title's compute programs walk the trees, and how the screen-probe traces are fed from bins of rays."
+description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, how the title fills its instance arrays, how the title's compute programs walk the trees, and how the screen-probe traces are fed from bins of rays."
 ---
 
 A ray-traced pass needs its scene in an acceleration structure: bottom-level structures (BLAS) over each mesh's
@@ -10,7 +10,7 @@ command lists. :inferred
 
 This page records what one title does. The evidence is the title's install, its executable's import table, traces of
 its builder calls (among them two over 150 and 300 seconds of play), the RDNA 2 code of its shader pack and of the
-builder library, and the DXIL and CPU code of that library; every statement is observed, none proven.
+builder library, the DXIL and CPU code of that library, and the executable's own code around the builder; every statement is observed, none proven.
 
 ## The builder library
 
@@ -130,6 +130,51 @@ The 7-bit fields, the 16-bit vertex table and the 12-byte header are read from t
 16 bytes of a cluster description hold, and whether the construction program reads format 53 the same way, have not
 been checked against decoded geometry.
 :::
+
+### Instance arrays
+
+The title fills each top level's instance array itself, on the CPU, from source records of 96 bytes that a manager of
+its scene keeps, one per instance. :observed[the title's code that fills the instance arrays]
+
+```layout
+title: Instance source record
+size: 96
+fields:
+  - {at: 0, size: 64, type: "float4[4]", name: vectors, level: observed, note: "three axes and a position; the instance's 3 × 4 transform is their first three components, transposed"}
+  - {at: 64, size: 4, type: u32, name: instance ID and mask, level: observed, note: "bits 0–23 the instance ID, 24–31 the instance mask; copied to the instance unchanged"}
+  - {at: 72, size: 8, type: u64, name: "contribution, membership and flags", level: observed, note: "bits 0–23 the contribution to the hit-group index, 24–58 the top levels the instance belongs to, 59–63 five flags"}
+  - {at: 80, size: 8, type: u64, name: bottom level, level: observed, note: "the address of the instance's bottom-level structure"}
+```
+
+The title writes each 64-byte instance description from the record: :observed[the title's code that fills the
+instance arrays]
+
+| Instance bytes | Taken from | Confidence |
+|---|---|---|
+| 0–47, the transform | the record's three axes and position, transposed: row `r`, column `c` is component `r` of vector `c` | :observed |
+| 48, ID and mask | the record's dword at 64 | :observed |
+| 52, contribution and flags | the low 24 bits of the record's qword at 72, and a flags byte made from its five flags: flag 0 gives `4`, else flag 1 gives `8`; flag 2 gives `1`, else flag 3 gives `2`; flag 4 gives `0xC0` | :observed |
+| 56, bottom level | the record's address at 80 | :observed |
+
+The flag values are Direct3D 12's instance flags: `4` `FORCE_OPAQUE`, `8` `FORCE_NON_OPAQUE`, `1`
+`TRIANGLE_CULL_DISABLE` and `2` `TRIANGLE_FRONT_COUNTERCLOCKWISE`, so an instance is never both forced opaque and
+forced non-opaque. :inferred `0xC0` is no flag of the PC headers; its meaning on the console is not established. :unknown
+
+Before writing the record, the title may turn the three axes by a 3 × 3 basis from a table of its own (48-byte
+entries), named by a 16-bit index in the instance's job, and leaves the position as it is. :observed[the title's code]
+It composes the instance ID and the hit-group contribution from the object's ID, a parameter word of the object and a
+mode bit of the manager, and keeps 24 bits of each. :observed[the title's code] The mask is the caller's, or, when a
+byte of the manager is set, bit 7 of the caller's mask with bits 0–6 taken from a count `n` read from the object's
+parameter word: the lowest `n` of them when a bit of that word is set, all seven when it is not.
+:observed[the title's code] What the mask bits stand for has not been read; the shaders [below](#how-the-titles-shaders-walk-the-structures) test `0x40` in the
+irradiance-cache shadow traces and `0xFF` in the back-face loops.
+
+A manager feeds up to 35 top levels at once. Walking its records in order, the title puts an instance into top level
+`i` only when bit `i` of the record's membership is set, and each top level has a limit: an instance past it loses its
+bit and is left out. :observed[the title's code] Each top level keeps two or three instance arrays and writes a frame's
+instances into one of them, chosen by a frame counter modulo their number. :observed[the title's code] The title asks
+for a build of every top level it admits each frame without comparing its instances with the previous frame's.
+:observed[the title's code]
 
 ## Rehydrated structures
 

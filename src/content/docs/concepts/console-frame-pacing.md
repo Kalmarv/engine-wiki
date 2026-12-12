@@ -1,6 +1,6 @@
 ---
 title: Frame pacing on the console (D3D12.X)
-description: "How a console title paces and presents its frames through Direct3D 12.X: the 8-byte frame-interval record it applies to the device, the 60 and 120 Hz choice, the frame events it waits on, its five pacing modes, its software limiter, and the present on its submit thread."
+description: "How a console title paces and presents its frames through Direct3D 12.X: the 8-byte frame-interval record it applies to the device, the 60 and 120 Hz period table and the target rate behind it, the frame events it waits on, its five pacing modes, its software limiter, the present on its submit thread, and the simulation clock with its minimum step."
 ---
 
 On PC a title paces its frames through its swap chain's sync interval. A console title built against the extended
@@ -36,11 +36,32 @@ present carries a record that differs from the one last applied. :observed[the t
 1. It looks through the output's display modes for a refresh rate of 120 Hz and uses 120 Hz if one is there, 60 Hz if not.
 2. A sync interval of `0xFF` becomes the refresh rate divided by the target frame rate, held between 1 and 4.
 3. It reads the frame period from a table of two rows of five 32-bit values at RVA `0x61ECE60`, the row chosen by the
-   refresh rate and the column by the sync interval.
+   refresh rate and the column by the sync interval (below).
 4. With a custom period set and not 0, the frame event's offset is what the custom period lacks of a whole number of
    frame periods, and at most as many frames are queued as the custom period spans in frame periods, rounded up, but
    no fewer than 2. Otherwise the offset is 0 and 3 frames are queued.
 5. It calls device method #78 with `(0, period, frames queued, 0)` and #79 with `(0, offset, 0, 0)`.
+
+The table holds these periods, in microseconds: :observed[the table in the executable]
+
+| Refresh | Sync interval 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 60 Hz | 16,667 | 16,667 | 33,333 | 50,000 | 66,667 |
+| 120 Hz | 8,333 | 8,333 | 16,667 | 25,000 | 33,333 |
+
+No entry is shorter than 8,333 µs, so the device interval never asks for more than 120 frames a second; a 30-frame
+period (33,333 µs) is interval 2 of the 60 Hz row or interval 4 of the 120 Hz row. :inferred
+
+### Where the target rate comes from
+
+The graphics settings hold a target frame rate `F`, a dword at `0x210`, and beside it a divisor `D`, a dword at
+`0x214`. :observed[the title's code] When the settings are applied, the title turns `F` into the requested period:
+`1,000,000 / F` microseconds, truncated, for an `F` of 1 to 1000, and 1,000 µs (1000 frames a second) for any other
+value, 0 among them. It sets the sync interval to `0xFF`, so the period table chooses it, and takes how many frames
+back a present waits (step 4 of [Presenting](#presenting)) from the settings byte at `0x20C` with bit 1 set, so never
+fewer than 2. :observed[the title's code] With an `F` of 30 the chosen interval is 2 of the 60 Hz row or 4 of the
+120 Hz row, both 33,333 µs, the period the title's frames run at; an `F` of 0 asks for 1 ms and gets interval 1, the
+shortest of its row. :inferred
 
 ## Pacing each frame
 
@@ -72,6 +93,68 @@ token by waiting on the frame event with a time-out of 0 (unless mode 2 has alre
 4. It waits, with no time-out, on the present event (event 2) of the frame the given number of frames back.
 5. It calls the queue's `PresentX`.
 
+## The simulation clock
+
+The title's game code reads time from one shared clock record, which an update function advances by a step taken
+from the CPU's performance counter, not from the frame interval. :observed[the title's code] The executable reads the
+record directly from 5,446 functions. :observed[every direct reference in the executable]
+
+```layout
+title: Simulation clock record
+size: 28
+fields:
+  - {at: 0, size: 4, type: u32, name: elapsed milliseconds, level: observed, note: "whole milliseconds, increased by the whole part of each step plus the carried fraction"}
+  - {at: 4, size: 4, type: u32, name: update count, level: observed, note: "plus 1 at each update; wraps on its own"}
+  - {at: 8, size: 4, type: u32, name: previous milliseconds, level: observed, note: "the value at 0 before the last update"}
+  - {at: 12, size: 4, type: f32, name: step, level: observed, note: "the last step in seconds"}
+  - {at: 16, size: 4, type: u32, name: step milliseconds, level: observed, note: "the last step times 1000, truncated"}
+  - {at: 20, size: 4, type: f32, name: step reciprocal, level: observed, note: "1 / step"}
+  - {at: 24, size: 4, type: f32, name: carried fraction, level: observed, note: "the fraction of a millisecond carried to the next update"}
+```
+
+At each update the title reads the performance counter, takes the time since the previous baseline as the raw step
+`r` in seconds, and reads the counter a second time for the next baseline. A scale `s` comes from seven scale values
+that start at 1, as their minimum or their maximum by a flag. The update is made only when a gate of the game's state
+lets it, so a frame can leave the clock as it was. :observed[the title's code] The step is then bounded. With
+`bound(x, l)` being `l` when `x` is below `l` and otherwise the smaller of `x` and 1/15 s: :observed[the update
+function's code]
+
+| Route | Step | Confidence |
+|---|---|---|
+| No clamp | `r × s` | :observed |
+| Clamp, mode byte 0 | `bound(r, 1/3000) × s` | :observed |
+| Clamp, mode byte not 0, `s` = 1 | `bound(r, L)` | :observed |
+| Clamp, mode byte not 0, `s` ≠ 1 | `bound(bound(r, L) × s, 1/3000)` | :observed |
+
+The clock record is updated with the clamp. The mode byte also decides where in the frame the update runs: before
+the frame's rendezvous with rendering when it is 0, after it when it is 1. Its starting value is 1 when another global
+is 0, and one function of the title can set it. :observed[the title's code] Which value it holds while the game runs
+has not been read.
+
+The minimum step `L` is the reciprocal of a rate the title works out at start and again whenever the settings are
+applied: `F` when it is not 0; otherwise the display's refresh rate divided by `D` when `D` is not 0 and the refresh
+rate is positive; otherwise 30. :observed[the title's code] Unlike the requested period, this rate has no cap of 1000.
+A second path that applies the settings rewrites the requested period but not `L`. :observed[the title's code]
+
+With `F` and `D` both 0, `L` is 1/30 s: every admitted update with the mode byte at 1 and unit scale advances the
+clock by at least 33.333 ms however short the frame was, so 120 updates in a real second would advance it by 4
+seconds. :inferred The 30-frame pacing and the 30 Hz minimum step thus come from two places, the period table and
+`L`, and shortening only the frame interval would run the game's clock fast. :inferred
+
+| `F`, `D` | Requested period | `L` | Clock seconds per real second, at 120 updates a second | Confidence |
+|---|---|---|---|---|
+| 0, 0 | 1,000 µs | 33.333 ms | 4 | :inferred |
+| 0, 1 at 120 Hz | 1,000 µs | 8.333 ms | 1 | :inferred |
+| 60 | 16,666 µs | 16.667 ms | 2 | :inferred |
+| 100 | 10,000 µs | 10 ms | 1.2 | :inferred |
+| 120 | 8,333 µs | 8.333 ms | 1, if the updates are evenly spaced | :inferred |
+
+Each step is bounded on its own, with nothing taken back from the next, so even with `L` matching the rate, uneven
+steps (6 ms and 10⅔ ms in turn at 120 Hz) advance the clock faster than real time. :inferred Some of the game's code counts
+updates, and some chooses by the frame rate, such as a multiplier of 0.5 at 60 frames a second or more, 0.7 at 40 and
+1 otherwise. :observed[the title's code] Such code behaves differently at another rate even when the elapsed time is
+right. :inferred
+
 ## On Series S
 
 On a Series S, and on either console when a setting it is given is 4 or more, the title sets three timing values to fixed numbers, 1/30,
@@ -79,9 +162,10 @@ On a Series S, and on either console when a setting it is given is 4 or more, th
 are frame times of 30 and 15 frames per second. :inferred A check whether the output can show 3840 × 2160 or more always
 fails on a Series S, so the title never outputs 4K there. :observed[the title's code]
 
-:::open[What sets the simulation's step?]
-What reads the three timing values, and which of the title's settings fill the frame-interval record, has not been
-read; nor has what the frame-period table holds, or what pacing modes 1 and 4 do.
+:::open[What does the running game use?]
+Which values of `F`, `D` and the mode byte the game runs with, whether its physics steps follow the shared clock, and
+what reads the three Series S timing values have not been established; nor what pacing modes 1 and 4 do, nor whether
+a menu setting writes `F`.
 :::
 
 See also [command lists on the console](/concepts/console-command-lists/) for how the title records the work it submits.

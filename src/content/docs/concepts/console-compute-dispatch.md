@@ -1,6 +1,6 @@
 ---
 title: Compute dispatch sizes on the console (D3D12.X)
-description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how the matrix programs and the imposter transform are queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
+description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how the hair strand jobs are recorded, laid out in their buffers and dispatched stage by stage; how the matrix programs and the imposter transform are queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList::Dispatch"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch
@@ -14,7 +14,8 @@ count is well past it, with Y and Z left at 1. The console runtime therefore acc
 
 This page records what one title does. The evidence is captures of the title's Direct3D 12.X calls in one in-game
 scene at 2560 × 1440, runs of the title loading a saved game, counts of its calls in one area, and targeted static
-decompilation of its skinning, hair, matrix-graph and imposter routines cross-checked against machine code. These checks do not establish
+decompilation of its skinning, hair, matrix-graph and imposter routines cross-checked against machine code, and the
+resource metadata of its programs. These checks do not establish
 behaviour across all titles or builds.
 
 ## The dispatch past the limit
@@ -55,7 +56,19 @@ ones dispatched with 1 to 64 thread groups at a time:
 The rows are counted over the same stretch. :observed[one area of one run] The matrix programs, run beside the
 skinning ones, are taken to evaluate learned deformers of the characters. :inferred In another run, over 20 frames
 of play, the programs of the effect `compute_graph_ops` (below) make 30,860 of the 102,768 compute dispatches and the
-imposter transform (below) 4,120. :observed[20 frames of one run]
+imposter transform (below) 4,120. :observed[20 frames of one run] Grouped by the effect each program comes from, a
+frame of that run holds, of its 5,138.4 compute dispatches on average:
+
+| Programs | Dispatches a frame | Confidence |
+|---|---|---|
+| `compute_graph_ops` (matrix programs) | 1,543 | :observed[20 frames of one run] |
+| Hair, from effects whose names all start `smh_` | 867.5 | :observed[20 frames of one run] |
+| Character skinning, `ped_skinning_cs` | 569.7 | :observed[20 frames of one run] |
+| Imposter transform | 206 | :observed[20 frames of one run] |
+| Skinning for ray tracing | about 150 | :observed[20 frames of one run] |
+| Meshlet culling | 119 | :observed[20 frames of one run] |
+| Indirect light probes | 73 | :observed[20 frames of one run] |
+| Indirect diffuse lighting | 23 | :observed[20 frames of one run] |
 
 The skinning programs write into two buffers the title sets up once at start, from the effect `ped_skinning_cs`: one
 of 6,553,600 four-byte elements (25 MiB) and one of 13,107,200 (50 MiB), each kept with its capacity and a cursor set
@@ -72,7 +85,9 @@ The hair programs come from the effects
 In the checked producer and consumer routines, ped skinning uses 144-byte linked job records, with chains inserted
 into three sets of 13 head pointers. :observed[targeted static decompilation and machine-code cross-check]
 The checked callers select set 0, 1 or 2 according to work class; interpreting the sets as successive frames is not
-substantiated by those callers. :observed[targeted static decompilation and machine-code cross-check]
+substantiated by those callers. :observed[targeted static decompilation and machine-code cross-check] Set 0 is emitted
+from one path of the frame, sets 1 and 2 from the recording callback that then records the hair stages (below).
+:observed[targeted static decompilation and machine-code cross-check]
 
 The consumer walks all 13 buckets of the selected set. For each job it selects a technique and pass using the bytes
 at `+0x8c` and `+0x8d`, binds a 96-byte payload at `+0x20` and additional per-job state, and dispatches
@@ -81,16 +96,258 @@ at `+0x8c` and `+0x8d`, binds a 96-byte payload at `+0x20` and additional per-jo
 second sweep after resource-state operations, with a distinct shader selection and a group count at `+0x6c`.
 :observed[targeted static decompilation and machine-code cross-check]
 
-### Hair solver step budgets
+## The hair strand jobs
 
-In the checked hair work-registration routine, an unsigned atomic maximum over active records' bytes at `+0xe5`
-updates a shared step byte. The solver clamps the shared step count to 120 and checks individual records' step
-budgets. :observed[targeted static decompilation and machine-code cross-check]
+The hair programs are recorded in nine stages, called in order on one command-list context from the recording
+callback that first emits skinning sets 1 and 2. :observed[targeted static decompilation and machine-code cross-check]
 
-:::open[What determines each hair record's step budget?]
-The inputs that determine the per-record budget have not been verified. The skinning and hair scheduling checks
-do not establish whether dispatches can safely be fused or whether fusion would improve performance.
+| Order | Stage | Confidence |
+|---|---|---|
+| 1 | Pose variants for the simulation nodes and the guides' pre-skinning | :inferred |
+| 2 | Base simulation and position history (below) | :observed[targeted static decompilation and machine-code cross-check] |
+| 3 | Loop of a variable number of iterations (below) | :observed[targeted static decompilation and machine-code cross-check] |
+| 4 | Pose update | :observed[targeted static decompilation and machine-code cross-check] |
+| 5 | Two generation streams of `InterpolateStrands` | :observed[targeted static decompilation and machine-code cross-check] |
+| 6 | Mask over both streams' output | :observed[targeted static decompilation and machine-code cross-check] |
+| 7 | A pass over a second job list, technique hash `0xDFC00B35`, purpose not known | :unknown |
+| 8 | Style, one dispatch per layer | :observed[targeted static decompilation and machine-code cross-check] |
+| 9 | A pass that sorts the job list again and is sized from the job's dword at `+0x0C` | :unknown |
+
+The techniques are looked up by hash: the lowercase Jenkins one-at-a-time hash of their names, `0x613129F1` for
+`InterpolateStrands`. :observed[hashes recomputed from the names, in the order the trace dispatches them] Every
+program of these stages keeps one layout of root arguments: slot 0 a one-dword table pointer at user dword 4, slot 1
+four constants at user dwords 5 to 8. :observed[the resource metadata of 37 of the title's programs] Each stage
+varies the four constants per job over a single descriptor table, where the character skinning binds other tables
+per job. :observed[one trace]
+
+### How the stages are recorded
+
+Recording callbacks wait in a ring of 128 pointers to 48-byte records; a callback queued while all 128 are taken is
+not inserted. :observed[targeted static decompilation and machine-code cross-check] The record's ID
+indexes a table of 92 dwords, each `0x80000000` until start-up assigns it: an entry of `0x80000000` has the callback recorded inline on the thread
+that drains the ring, any other value hands it to one of the worker threads (five slots at start).
+:observed[targeted static decompilation and machine-code cross-check] Start-up assigns 91 IDs: 0, `0x3E`, `0x3F` and
+`0x40` keep `0x80000000` and the other 87, among them `0x3A` of the skinning and hair callback, are set to `0x1F`.
+:observed[every assignment in the start-up routine] Two different callbacks can carry the same ID.
+:observed[targeted static decompilation and machine-code cross-check]
+
+```layout
+title: Recording callback record
+size: 48
+fields:
+  - {at: 0x00, size: 8, type: ptr, name: wait object, level: observed, note: "may be null; when set, recording can wait on it"}
+  - {at: 0x08, size: 8, type: ptr, name: callback, level: observed}
+  - {at: 0x10, size: 8, type: ptr, name: owner, level: observed, note: "the callback's first argument"}
+  - {at: 0x18, size: 4, type: u32, name: argument, level: observed, note: "the callback's second argument"}
+  - {at: 0x1C, size: 4, type: u32, name: id, level: observed, note: "indexes the routing table"}
+  - {at: 0x20, size: 8, type: u64, name: sequence, level: observed, note: "a counter's value before the record raised it"}
+  - {at: 0x28, size: 8, type: ptr, name: chain, level: observed, note: "head of further entries, null when queued"}
+```
+
+### Jobs and slots
+
+Each strand job is a 240-byte record built on the stack and sized; atomic additions then reserve its index and add
+its counts to global totals before it is copied into the published array. :observed[targeted static decompilation and
+machine-code cross-check] Workers take the jobs by atomic increment, skip those whose `+0x7C` is 0, give each a slot
+(`+0xAC`) from a second counter and write the job's index into a 16-bit list that is later sorted in place, so slot,
+sorted position and job index all differ. :observed[targeted static decompilation and machine-code cross-check] The
+worker also reserves the job's output ranges and copies 336 bytes of the object the job's handle names into a
+per-slot array; the programs read that array at 336 bytes a slot, and a second table of 176-byte records beside it.
+:observed[the routines and the programs compared]
+
+```layout
+title: Strand job (selected fields)
+size: 240
+fields:
+  - {at: 0x64, size: 4, type: f32, name: iteration base, level: observed, note: "x in the iteration scalar below"}
+  - {at: 0x68, size: 4, type: u32, name: handle, level: observed, note: "low 16 bits index the object table, bits 16-23 must match its generation"}
+  - {at: 0x6C, size: 4, type: u32, name: n0, level: observed, note: "items of the second generation stream"}
+  - {at: 0x70, size: 4, type: u32, name: n1, level: observed, note: "items of the first generation stream"}
+  - {at: 0x74, size: 4, type: u32, name: N, level: observed, note: "n0 + n1; 12-byte packed records reserved"}
+  - {at: 0x78, size: 4, type: u32, name: pose count, level: observed, note: "16-byte pose records, when 0x84 is 0"}
+  - {at: 0x7C, size: 4, type: u32, name: generated count, level: observed, note: "N × width; 0 skips the job"}
+  - {at: 0x80, size: 4, type: u32, name: style count, level: observed, note: "layers × N × 0xDD"}
+  - {at: 0x84, size: 4, type: u32, name: node count, level: observed, note: "simulation nodes; 0 takes the pose path"}
+  - {at: 0x8C, size: 4, type: u32, name: node index, level: observed}
+  - {at: 0x90, size: 4, type: u32, name: node offset, level: observed}
+  - {at: 0x94, size: 4, type: u32, name: guide offset, level: observed}
+  - {at: 0x98, size: 4, type: u32, name: pose offset, level: observed}
+  - {at: 0x9C, size: 4, type: u32, name: previous pose offset, level: observed, note: "all ones when there is none"}
+  - {at: 0xA0, size: 4, type: u32, name: generated offset, level: observed, note: "Q"}
+  - {at: 0xA4, size: 4, type: u32, name: style offset, level: observed}
+  - {at: 0xA8, size: 4, type: u32, name: packed offset, level: observed, note: "P"}
+  - {at: 0xAC, size: 4, type: u32, name: slot, level: observed}
+  - {at: 0xC4, size: 2, type: u16, name: spline count, level: observed, note: "12-byte guide records"}
+  - {at: 0xC8, size: 2, type: u16, name: denominator, level: observed}
+  - {at: 0xCA, size: 2, type: u16, name: second denominator, level: observed}
+  - {at: 0xCC, size: 2, type: u16, name: first stream key, level: observed}
+  - {at: 0xCE, size: 2, type: u16, name: second stream key, level: observed}
+  - {at: 0xD2, size: 2, type: u16, name: simulation variant, level: observed}
+  - {at: 0xD6, size: 1, type: u8, name: second stream mode, level: observed}
+  - {at: 0xD7, size: 1, type: u8, name: wave size, level: inferred, note: "8 to 32 allows the wave spline solver"}
+  - {at: 0xDB, size: 1, type: u8, name: layers, level: observed}
+  - {at: 0xDC, size: 1, type: u8, name: width, level: observed, note: "d: a generated record is 16 × d bytes"}
+  - {at: 0xDD, size: 1, type: u8, name: style width, level: observed, note: "e"}
+  - {at: 0xDE, size: 1, type: u8, name: previous width, level: observed}
+  - {at: 0xE5, size: 1, type: u8, name: iterations, level: observed}
+  - {at: 0xE8, size: 1, type: u8, name: flags, level: observed, note: "bit 0 iterate, bit 1 simulation rather than pose"}
+  - {at: 0xE9, size: 1, type: u8, name: flags, level: observed, note: "bit 3 keeps position history"}
+  - {at: 0xEA, size: 1, type: u8, name: flags, level: observed, note: "bit 1 masked"}
+  - {at: 0xEB, size: 1, type: u8, name: passes, level: observed, note: "which simulation passes run"}
+  - {at: 0xEC, size: 1, type: u8, name: results, level: observed, note: "bits 1 and 2 set by the passes and fed back"}
+```
+
+Each output class has its own counter; with `v` the counter's value before the job's addition, the worker stores
+offsets into the class's base: :observed[targeted static decompilation and machine-code cross-check]
+
+| Class | Reserved | Stored | Offset |
+|---|---|---|---|
+| Packed records, 12 bytes | `+0x74` | `+0xA8` | base + 12v |
+| Generated records, 16 bytes | `+0x7C` | `+0xA0` | base + 16v |
+| Style, 16 bytes, when `+0x80` ≠ 0 | `+0x80` | `+0xA4` | base + 16v |
+| Simulation nodes, 16 bytes, when `+0x84` ≠ 0 | `+0x84` | `+0x8C` = v, `+0x90` | base + 16v |
+| Guides, 12 bytes, same branch | `+0xC4` | `+0x94` | base + 12v |
+| Pose, 16 bytes, when `+0x84` = 0 | `+0x78` | `+0x98` | base + 16v, with `+0x8C` to `+0x94` set invalid |
+
+### The two strand buffers
+
+All six classes live in one buffer of 4-byte elements (A). :observed[targeted static decompilation and machine-code
+cross-check] A second buffer of 36-byte elements (B) holds the simulated positions and their history. :inferred
+Their sizes come from a setting read at start: :observed[targeted static decompilation and machine-code cross-check]
+
+| Setting | A | B |
+|---|---|---|
+| 1 | 60 MiB | 250,000 elements |
+| 2 | 90 MiB | 350,000 elements |
+| 3 | 120 MiB | 520,000 elements |
+| Any other | 45 MiB | 150,000 elements |
+
+With `C` the size of A and `H` half of it, each frame places the classes around the previous frame's pose range, which
+it keeps for the pose history unless that range is longer than `H` or starts strictly between 0 and `H`:
+:observed[targeted static decompilation and machine-code cross-check]
+
+| Previous pose base | Pose | Generated | Style, packed | Nodes, guides |
+|---|---|---|---|---|
+| 0 | `C − R` | 0 | `G`, `G + L` | `H`, `H + U` (0, `U` when `C = R`) |
+| `H` or above | 0 | `R` | `R + G`, `R + G + L` | 0, `U` |
+
+`R`, `G`, `L` and `U` are the frame's pose, generated, style and node totals in bytes. The pose range thus moves
+between the two ends of A every frame. :inferred On the second placement the pose range and the simulation nodes
+start at the same byte, and on the first the generated records start where the previous pose range began, so the
+stages' order is what keeps these ranges from overwriting each other's live data. :inferred
+
+The programs reach A and B through the one table at different byte displacements, and two programs can use the same
+register for different views: :observed[the resource metadata of 37 programs]
+
+| Register | Displacement | Programs | View |
+|---|---|---|---|
+| `t71` | 672 | all 37 | the 336-byte slot array :inferred |
+| `u6` | 1152 | 32 | A, writable :inferred |
+| `t73` | 480 | vertex, spline, wave-spline and blend solvers | A, read through the node offset :inferred |
+| `u6` | 1056 | history and the four solvers | B, writable :inferred |
+| `t73` | 512 | ten simulation-fed generation variants | B, read :inferred |
+| `t72`, `t20` | 576, 704 | mask | the mask's texture and lookup inputs :inferred |
+
+### Generation
+
+The generation stage runs two passes over the sorted list with `InterpolateStrands`: first every job's `n1` items,
+then its `n0`, switching technique when a job's key changes and skipping jobs with nothing to do. Each dispatch is
+`((n + 31) mod 2³²) >> 5` × 1 × 1 groups, with root word 3 the slot and word 0 the 32-bit float `n` / denominator,
+capped at 255 (an unordered comparison also gives 255); words 1 and 2 are left as they were.
+:observed[targeted static decompilation and machine-code cross-check] The key is built from job flags (`0x20`, `0x40`,
+`0x80`, `0x100`), with bit 0 added for the first pass and, for the second, by the mode at `+0xD6`: 8 or 2 for
+mode 0 (by `+0xE8` bit 7), 16 for mode 1, 4 for mode 2; another mode or a zero count gives key 0.
+:observed[targeted static decompilation and machine-code cross-check]
+
+The worker writes both streams' ranges into the slot's object, the first stream's after the second's, so memory
+holds them in the reverse of the order they run: :observed[targeted static decompilation and machine-code cross-check]
+
+| Runs | Items | Packed records | Generated records |
+|---|---|---|---|
+| First | `n1`, at `+0x10C` | `+0x108` = P + 12 × n0 | `+0x110` = Q + 16 × d × n0 |
+| Second | `n0`, at `+0x104` | `+0x100` = P | `+0x6C` = Q |
+
+In one batch the stage makes 130 dispatches over 75 slots, 6,557 groups, from 13 program variants: the first four
+variants address through `+0x108` and `+0x110`, the other nine through `+0x100` and `+0x6C`, and the first 60
+dispatches (4,398 groups) come before the other 70. :observed[one batch of one run, its programs matched by hash] The variants have groups of 32
+threads and vote across the group at 9 or 11 sites. :observed[the 13 programs] Item `i` of a stream addresses its packed
+record at `p + 12i` and its generated record from `q + 16 × d × i`, `16 × d` bytes long. :observed[the 13 programs]
+
+The mask runs for jobs with `+0xEA` bit 1, root words (0, 0, 0, slot), `ceil(N / 64)` groups of 64 threads. For each
+item below `N` it reads the dword at `P + 12i + 8` as two coordinates, samples a texture at level 0 and combines it
+with a lookup through the object's `+0x58` into the 176-byte table; where the result is above 0.1 it writes zero to
+the last dword of the item's generated record, its only store. :observed[targeted static decompilation and the
+program compared] The style stage dispatches once per layer `0` to `+0xDB − 1`, root words (layer, 0, 0, slot), each
+time with `ceil(+0x80 / 64)` groups, the count of all layers together; the program divides the item index by `e` and
+returns without storing when the quotient reaches `N`. :observed[targeted static decompilation and the program
+compared] So with more than one layer each dispatch runs more groups than its layer has items. :inferred
+
+### Simulation and iterations
+
+The base simulation stage sorts the list and runs these passes by the bits of `+0xEB`; passes for bits `0x02`,
+`0x04` and `0x40` also exist and are not decoded. :observed[targeted static decompilation and machine-code
+cross-check]
+
+| Bits of `+0xEB` | Program | Groups in X | Confidence |
+|---|---|---|---|
+| `& 0x01` | `CachePrevPosition` | `ceil(+0x84 / 64)` | :observed |
+| `& 0x08` | `SolvePerVertConstraint` | `ceil(+0x84 / 64)` | :observed |
+| `& 0x18` = `0x08` | `SolvePerSplineConstraint` | `ceil(+0xC4 / 8)` | :observed |
+| `& 0x18` = `0x18`, and a global switch on | `WavePerSplineConstraint_32` | `+0xC4` | :observed |
+| `& 0x20` | `LodBlend` | `ceil(+0x84 / 64)` | :observed |
+
+Bit 4 of `+0xEB` is set by the worker when the global switch is on and `+0xD7` is from 8 to 32.
+:observed[targeted static decompilation and machine-code cross-check]
+
+The iteration stage takes the largest `+0xE5` of the jobs with `+0xE8` bit 0 (raised by an atomic maximum), clamps it
+to 120 and runs that many iterations of four passes; a job takes part in iteration `i` while `i < +0xE5`.
+:observed[targeted static decompilation and machine-code cross-check] For the vertex pass, with `x` the float at
+`+0x64`, `a = max(1.8 × x, x)` and `n = +0xE5`, the scalar `a + (i × (x − a)) / n` is packed as
+`trunc(scalar × 4095) & 4095` with a weight, `n` and the slot; the weight is 1 when `n` is 0, 0.5 when it is 1, and
+`fma(min(n − 2, 5), 0.1, 0.5)` in single precision otherwise. :observed[targeted static decompilation and machine-code
+cross-check] So each iteration eases the scalar from `a` back to `x`. :inferred
+
+:::open[What determines each job's iteration count?]
+The inputs that set `+0xE5` have not been followed, and the one batch traced had a zero iteration count on every
+cache and vertex dispatch, so the loop has not been seen running.
 :::
+
+### Position history
+
+Before the object is copied to its slot, the worker updates the object's current and previous node offsets, with `S`
+a per-thread frame stamp and `stamp` the one the simulation stage last wrote: :observed[targeted static decompilation
+and machine-code cross-check]
+
+```text
+old = O.u32(+0xF0)
+if old == 0xFFFFFFFF or (J.u8(+0xE9) & 8) == 0:  O.u32(+0xF4) = J.u32(+0x8C)
+else if stamp == S - 1:                            O.u32(+0xF4) = old
+else:                                              O.u32(+0xF4) is left as it was
+O.u32(+0xF0) = J.u32(+0x8C)
+```
+
+`CachePrevPosition` copies three 32-bit values per element from the element at the previous offset to bytes 12 to 23
+of the element at the current one, in B. :inferred `S` counts frames. :inferred After the frame, a routine walks the
+list and, when the stamp is `S − 1`, copies `+0xEC` bits 2 and 1 into the object's flags at `+0x214` and the spline
+count into its `+0x14C`. :observed[targeted static decompilation and machine-code cross-check]
+
+The pose path keeps its own history: the object's `+0xFC` and `+0x56` hold the last pose offset and width, which the
+next job takes into `+0x9C` and `+0xDE` when the object's flags allow it, all ones and 0 otherwise.
+:observed[targeted static decompilation and machine-code cross-check] The pose update dispatches `ceil(+0x78 / 64)`
+groups with root words 0, 1 and 3 the previous offset, the previous width and the slot, and sets `+0xEC` bit 2.
+:observed[targeted static decompilation and machine-code cross-check] As that bit becomes the object's `+0x214` bit 0,
+which lets the next job take the history, a pose job has a previous pose only after an update has run for its
+object. :inferred In one batch, the 44 pose dispatches sorted by
+previous offset leave gaps that are all multiples of 16 × the previous width, and each gap divided by 16 and rounded up to
+groups of 64 gives the group count of that job's dispatch, 43 of 43. :observed[one batch of one run]
+
+### One batch
+
+In the traced batch the 75 slots split into 31 simulated jobs, each with a cache pass and a vertex solve of the same
+group counts as its pre-skinning (1,101 groups in each pass), and 44 pose jobs; the 31 take 4 ordinary and 27 wave
+spline solves. :observed[one batch of one run] Of the 6,557 generation groups, 5,570 are pose-fed, as are 1,082 of the
+1,095 groups of the 21 masked slots; the 39 style dispatches each have their own slot and layer 0.
+:observed[one batch of one run]
 
 ## The matrix programs' work queue
 
@@ -114,9 +371,24 @@ Operation `0x2E` is a matrix product, with field `+0x10` the rows of its left op
 times a matrix. :inferred The records are queued by a routine that builds the graph's input through callbacks and
 uploads it first. :observed[targeted static decompilation and machine-code cross-check]
 
+In one run, a frame early in play holds 2,850 dispatches of these programs from 18 queued records, and a frame of
+steady play 1,241 from 8; 24 programs of the effect are dispatched over 20 frames of another run.
+:observed[two frames of one run, 20 of another] Of the early frame's operations, 764 are `Zero`, 322 the aligned
+vector-matrix product and 182 the aligned gather. :observed[one frame of one run] Every range a `Zero` operation
+cleared already held zero before it ran: all 764 clears of the early frame and all 331 of the steady one, compared
+byte for byte. :observed[two frames of one run] In the steady frame 330 of the 331 clears belong to matrix products,
+and each product the size of its clear runs at least eight other dispatches after it. :observed[one frame of one run]
+The `Zero`, vector-matrix and gather programs, like the imposter transform's, never read the Z index of their group.
+:observed[the programs' metadata]
+
 :::open[Which characters or deformers own the graphs?]
 The routines that queue graph records have been followed two callers up, but which object owns a graph, how often
 each runs, and what the resources bound to it hold have not been established.
+:::
+
+:::open[Do the graph's clears ever matter?]
+Every clear checked found its range already zero, but the dispatches between a clear and its product have not been
+decoded, so whether any of them reads or writes the cleared range is not known.
 :::
 
 ## The imposter transform
@@ -142,6 +414,7 @@ The program dispatched has thread groups of 32 threads and reads its packed indi
 constants. :observed[the program and the routine compared] Each entry thus runs one thread per item, up to 32,767
 items as `C1` carries the count, and by the technique's name the items are imposters placed in the ray-tracing
 structures. :inferred
+In one trace 311 imposter dispatches follow one another with the descriptor tables unchanged. :observed[one trace]
 
 :::open[Can the imposter count's top bit be set?]
 The group count uses all 16 bits of the upper half of `E`, `C1` only 15 of them. Whether a count of 32,768 or more

@@ -1,6 +1,6 @@
 ---
 title: Compute dispatch sizes on the console (D3D12.X)
-description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how character skinning is split into jobs and dispatched, for drawing and for ray tracing; how the hair strand jobs are recorded, laid out in their buffers, dispatched stage by stage and drawn; how the matrix programs and the imposter transform are queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
+description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how character skinning is split into jobs and dispatched, for drawing and for ray tracing; how the hair strand jobs are recorded, laid out in their buffers, dispatched stage by stage and drawn; how the imposter transform is queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList::Dispatch"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch
@@ -55,7 +55,8 @@ ones dispatched with 1 to 64 thread groups at a time:
 
 The rows are counted over the same stretch. :observed[one area of one run] The matrix programs, run beside the
 skinning ones, are taken to evaluate learned deformers of the characters. :inferred In another run, over 20 frames
-of play, the programs of the effect `compute_graph_ops` (below) make 30,860 of the 102,768 compute dispatches and the
+of play, the programs of the effect `compute_graph_ops` ([Matrix graphs on the
+console](/concepts/console-compute-graphs/)) make 30,860 of the 102,768 compute dispatches and the
 imposter transform (below) 4,120. :observed[20 frames of one run] Grouped by the effect each program comes from, a
 frame of that run holds, of its 5,138.4 compute dispatches on average:
 
@@ -492,47 +493,21 @@ their vertex count. :observed[two captures] In one of them ten slots are drawn i
 slots all have the instance count the scale gives from the visibility draw's, and only four of the 20 keep the
 visibility draw's vertex count. :observed[one capture]
 
-## The matrix programs' work queue
+The compute route's program, `VisHair` in two variants, writes its result with a 64-bit unsigned atomic maximum on an
+image (an image atomic `UMAX` over two components); in one capture the image is `R32G32_UINT` at 2560 × 1440.
+:observed[the programs' machine code; one capture's descriptors] Each pixel thus keeps the largest 64-bit value
+written to it, ordered by its high word first. :inferred The same wide atomic occurs 694 times across 488 programs: the
+two `VisHair` variants and 486 pixel shaders. :observed[a scan of the programs collected from runs of the title] In 20
+consecutive batches of one trace the compute route makes 116 dispatches each, 2,320 in all, of 100,887 groups, with X
+from 1 to 508 and Y and Z 1. :observed[20 batches of one trace]
 
-The small matrix programs come from the effect `compute_graph_ops`, whose techniques include `ZeroTechnique`,
-`SmallMatMulTechnique`, `VecMatMulAlignedTechnique` and `GatherAlignedTechnique`.
-:observed[targeted static decompilation and machine-code cross-check] Its work is queued as records of `0x68` bytes
-in two banks. Queueing a record atomically raises the current bank's count, keeps a reference to the graph it runs,
-and copies two 24-byte resource descriptors into the record at `+0x10` and `+0x28`; a separate routine flips and
-resets the banks. :observed[targeted static decompilation and machine-code cross-check] A batch driver walks the
-records of a bank and calls the graph's dispatcher for each one again and again until the flags it returns stop
-asking for more work. The dispatcher switches on an operation byte, binds that operation's resources, picks a
-technique and dispatches. :observed[targeted static decompilation and machine-code cross-check]
+## The matrix programs
 
-| Operation | Technique and group count | Confidence |
-|---|---|---|
-| `0x2E`, field `+0x10` = 1 and `+0x18` a multiple of 4 | `VecMatMulAlignedTechnique`, `ceil(+0x18 / 16)` groups in X | :observed[targeted static decompilation and machine-code cross-check] |
-| `0x2E`, field `+0x10` ≠ 1 and `+0x14` ≤ 32 | `SmallMatMulTechnique` (its aligned variant when `+0x14` and `+0x18` are both multiples of 4), `ceil(dimension / 32)` groups in X and in Y | :observed[targeted static decompilation and machine-code cross-check] |
-| `0x3C` | `GatherAlignedTechnique` | :observed[targeted static decompilation and machine-code cross-check] |
-
-Operation `0x2E` is a matrix product, with field `+0x10` the rows of its left operand: one row makes it a vector
-times a matrix. :inferred The records are queued by a routine that builds the graph's input through callbacks and
-uploads it first. :observed[targeted static decompilation and machine-code cross-check]
-
-In one run, a frame early in play holds 2,850 dispatches of these programs from 18 queued records, and a frame of
-steady play 1,241 from 8; 24 programs of the effect are dispatched over 20 frames of another run.
-:observed[two frames of one run, 20 of another] Of the early frame's operations, 764 are `Zero`, 322 the aligned
-vector-matrix product and 182 the aligned gather. :observed[one frame of one run] Every range a `Zero` operation
-cleared already held zero before it ran: all 764 clears of the early frame and all 331 of the steady one, compared
-byte for byte. :observed[two frames of one run] In the steady frame 330 of the 331 clears belong to matrix products,
-and each product the size of its clear runs at least eight other dispatches after it. :observed[one frame of one run]
-The `Zero`, vector-matrix and gather programs, like the imposter transform's, never read the Z index of their group.
-:observed[the programs' metadata]
-
-:::open[Which characters or deformers own the graphs?]
-The routines that queue graph records have been followed two callers up, but which object owns a graph, how often
-each runs, and what the resources bound to it hold have not been established.
-:::
-
-:::open[Do the graph's clears ever matter?]
-Every clear checked found its range already zero, but the dispatches between a clear and its product have not been
-decoded, so whether any of them reads or writes the cleared range is not known.
-:::
+The small matrix programs of the effect `compute_graph_ops` run graphs of matrix products, clears, gathers and scatters
+that the CPU queues as `0x68`-byte records in two banks; a driver runs every queued graph together, sweep by sweep, and
+sizes each operation's dispatch from its shape. :observed[targeted static decompilation and machine-code cross-check]
+How the records are filled and admitted, how each operation picks its technique and group count, the 16-bit views the
+programs read and one batch's passes are on [Matrix graphs on the console](/concepts/console-compute-graphs/).
 
 ## The imposter transform
 

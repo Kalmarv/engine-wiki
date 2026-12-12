@@ -1,6 +1,6 @@
 ---
 title: Compute dispatch sizes on the console (D3D12.X)
-description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how the hair strand jobs are recorded, laid out in their buffers and dispatched stage by stage; how the matrix programs and the imposter transform are queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
+description: "How large a compute dispatch a console title issues through Direct3D 12.X: one indirect dispatch a frame with more than 65,535 thread groups in X, past the PC limit, and the full-screen pass it belongs to; how many dispatches a frame holds and which programs make them; how character skinning is split into jobs and dispatched, for drawing and for ray tracing; how the hair strand jobs are recorded, laid out in their buffers, dispatched stage by stage and drawn; how the matrix programs and the imposter transform are queued and sized; and the dispatches its ray-tracing builder counts in threads rather than thread groups."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList::Dispatch"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12graphicscommandlist-dispatch
@@ -96,6 +96,104 @@ at `+0x8c` and `+0x8d`, binds a 96-byte payload at `+0x20` and additional per-jo
 second sweep after resource-state operations, with a distinct shader selection and a group count at `+0x6c`.
 :observed[targeted static decompilation and machine-code cross-check]
 
+A job is one geometry entry of a skinning request that survives its filters. A request can span several levels of
+detail and components; the producer walks each component's geometry entries and keeps or drops them one by one, and
+each kept entry becomes one record and one dispatch of `((n + 31) mod 2³²) >> 5` × 1 × 1 groups, `n` being the
+entry's vertex count, the dword at `+0x138` of its format record shifted right by 10.
+:observed[targeted static decompilation and machine-code cross-check] A finished chain is installed by an atomic
+exchange of the 8-byte head at `0x68 × set + 8 × bucket` in the head table, the bucket being the byte `+0x8D` of the
+chain's first record, and only after the exchange is the chain's tail linked to the head it replaced; the consumer
+still reads `+0x8C` and `+0x8D` of every record rather than trusting the bucket.
+:observed[targeted static decompilation and machine-code cross-check] Within the 96-byte payload:
+
+| Payload | Holds | Confidence |
+|---|---|---|
+| `+0x28` | the first palette base, a dword of a record the owner selects | :observed[targeted static decompilation and machine-code cross-check] |
+| `+0x2C` | the second palette base: an alternate base when the owner's record has one, otherwise the same value as `+0x28` | :observed[targeted static decompilation and machine-code cross-check] |
+| `+0x40`, `+0x44` | indices of 32-byte heap units, from the geometry and from the owner's record | :observed[targeted static decompilation and machine-code cross-check] |
+| `+0x48` | an optional third index of the same kind | :observed[targeted static decompilation and machine-code cross-check] |
+| `+0x4C` | the low 15 bits of the geometry's dword at `+8`, the field the mesh draws are sized from | :observed[targeted static decompilation and machine-code cross-check] |
+
+The standard skinning variant numbered 8, the most dispatched, has two regions of code of which one invocation runs at
+most one. Each region reads a table of 48-byte records, at one of the two palette bases, through the same eight 12-bit
+indices of the vertex, three 16-byte vectors a record, and sums them into twelve weighted components.
+:observed[the program's code] In one capture the table bound there holds 895,654 records of 48 bytes.
+:observed[one capture] A record of three four-component rows is a 3 × 4 matrix, so the table is the characters'
+bone-matrix palette and a vertex has up to eight bone influences. :inferred The two regions differ in how they treat
+zero: one substitutes a positive zero for a product when either factor compares equal to zero, where the other
+multiplies, so the two can give different results for signed zeros and non-finite inputs. :observed[the program's code]
+
+Over 570 frames of steady play in one run, the effect makes 546.56 dispatches a frame, all on the compute queue,
+240.56 of them of variant 8; of its 14 programs, the standard variants 4, 6, 7 and 10 are not dispatched in that
+stretch. :observed[570 frames of one run] Earlier in the same run the effect also dispatches on the graphics queue,
+14,956 times. :observed[one run] The count of every program holds still for long stretches: per ten frames, 5,680
+dispatches over 140 frames, then 5,547 and 5,480, then 5,390 over the last 410 frames. :observed[570 frames of one
+run]
+
+Within a command-list batch, the dispatches of one program follow one another in long runs, each dispatch preceded by
+a bind of the slot-1 table with a handle used only once in the batch: :observed[four batches of two captures]
+
+| Batch | Dispatches | Groups | Runs of one program | Longest run, variant 8 | Confidence |
+|---|---|---|---|---|---|
+| 1 | 208 | 9,414 | 21 | 113 | :observed[one batch] |
+| 2 | 61 | 3,446 | 7 | 13 | :observed[one batch] |
+| 3 | 44 | 1,255 | 5 | 33 | :observed[one batch] |
+| 4 | 612 | 18,582 | 13 | 107 | :observed[one batch] |
+
+### Skinning for ray tracing
+
+The programs of `bvh_skinning` take their work from a list of 16-byte entries, a key and a selector, that several
+routines append to each frame and one resets. Each entry names a job of `0x78` bytes covering `C` sources of `0x48`
+bytes each, `C` being the low 31 bits of the dword at `+0x18` of the job's record at `+0x28`; jobs whose source pointer
+is null are skipped. :observed[targeted static decompilation and machine-code cross-check] A builder writes one
+176-byte row per source into an array it then copies to the GPU, and a second walk over the same list makes one
+dispatch per job: :observed[targeted static decompilation and machine-code cross-check]
+
+```text
+root constants = (prefix, C, flags, the first source's dword at +0x30)
+groups = ceil(floor(J.dword(+0x44) / (3 if class = 10 else 1)) / 32), 1, 1
+prefix = prefix + C
+```
+
+`prefix` starts at 0 and is the index of the job's first row, `class` is the low four bits of the job's first dword,
+and `flags` has bit 0 set when a factor the title keeps is 2 or more and bit 1 when the class is 1.
+:observed[targeted static decompilation and machine-code cross-check]
+
+```layout
+title: Ray-tracing skinning row (selected fields)
+size: 176
+fields:
+  - {at: 0x38, size: 4, type: u32, name: source value, level: unknown, note: "the source's +0x10, the previous row's value when it is all ones"}
+  - {at: 0x3C, size: 4, type: u32, name: index, level: observed, note: "low 24 bits a 32-byte index, high byte from the title's factor"}
+  - {at: 0x40, size: 4, type: u32, name: start, level: observed, note: "first vertex of the source within the job"}
+  - {at: 0x44, size: 4, type: u32, name: count, level: observed, note: "the source's vertex count, its format record's +0x138 >> 10"}
+  - {at: 0x48, size: 4, type: u32, name: heap index, level: observed, note: "32-byte heap unit of the source's geometry"}
+  - {at: 0x4C, size: 4, type: u32, name: job offset, level: observed, note: "low 24 bits: the sizes of the jobs before it"}
+  - {at: 0xA8, size: 4, type: f32, name: transform index, level: observed, note: "index into a separate stream of 64-byte units"}
+  - {at: 0xAC, size: 4, type: f32, name: source value, level: unknown, note: "the source's +0x14 as a float, the previous row's when all ones"}
+```
+
+The first `0x18` bytes hold three pairs of values from the source's format record, the third pair skipped for
+class 7. :observed[targeted static decompilation and machine-code cross-check] Each thread of a dispatch finds its row
+by walking the rows from `prefix` and taking the first whose range of `start` and `count` holds its index, the lanes of
+a wave going on together while any of them is still searching. :observed[the code of two of the programs] The
+builder checks the array's capacity and can stop early, while the dispatch walk still uses every job's full `C`.
+:observed[targeted static decompilation and machine-code cross-check]
+
+In two captured batches every job's `prefix` is the one before it plus that job's `C`, from 0:
+:observed[one batch each of two captures]
+
+| Batch | Dispatches | Rows | Largest `C` | Groups of jobs with more than one row, of all | Confidence |
+|---|---|---|---|---|---|
+| 1 | 79 | 502 | 41 | 20,373 of 20,853 | :observed |
+| 2 | 136 | 500 | 44 | 15,670 of 16,532 | :observed |
+
+`SkinningDefaultVelocity` is the most dispatched of these programs, 96.1 times a frame over 570 frames of steady play,
+beside `PedBlendShapesSecMotionVelocity` and `PedVelocity`; in the first batch five of its dispatches carry flags 3
+and 51 flags 1. :observed[570 frames of one run; one batch] Variant 8 of the ordinary skinning and
+`PedBlendShapesSecMotionVelocity` declare the same pair of inputs (`t93`, `t94`) at different places in their
+tables, which the two other velocity programs do not. :observed[the programs' metadata]
+
 ## The hair strand jobs
 
 The hair programs are recorded in nine stages, called in order on one command-list context from the recording
@@ -144,6 +242,25 @@ fields:
   - {at: 0x28, size: 8, type: ptr, name: chain, level: observed, note: "head of further entries, null when queued"}
 ```
 
+Around skinning sets 1 and 2 the callback records waits and signals on cross-queue counters, five of which the skinning
+effect creates at start as `0x58`-byte objects, each with a key and two role bytes, `1, 2` or `2, 1`:
+:observed[targeted static decompilation and machine-code cross-check]
+
+| Counter | Roles | Recorded |
+|---|---|---|
+| 1 | 1, 2 | a wait before set 0, on one path |
+| 2 | 2, 1 | a signal after set 0, on the same path |
+| 3 | 1, 2 | signalled by the main context, waited on before set 1 |
+| 4 | 2, 1 | signalled after set 2, waited on by the main context |
+| 5 | 1, 2 | signalled by the main context, waited on before set 2 |
+
+The signal after set 2 is recorded before the hair stages, so it marks the end of skinning and not of the hair; the
+hair work has a pair of counters of its own. :observed[targeted static decompilation and machine-code cross-check]
+Which context records each set follows two routing bytes and the type of the context; the waits and signals are
+skipped on contexts of types 1 and 2. :observed[targeted static decompilation and machine-code cross-check] The value
+signalled is a counter the title raises after it finishes, stages and flushes its command packets.
+:observed[targeted static decompilation and machine-code cross-check]
+
 ### Jobs and slots
 
 Each strand job is a 240-byte record built on the stack and sized; atomic additions then reserve its index and add
@@ -189,10 +306,12 @@ fields:
   - {at: 0xDC, size: 1, type: u8, name: width, level: observed, note: "d: a generated record is 16 × d bytes"}
   - {at: 0xDD, size: 1, type: u8, name: style width, level: observed, note: "e"}
   - {at: 0xDE, size: 1, type: u8, name: previous width, level: observed}
+  - {at: 0xDF, size: 1, type: u8, name: cascade width, level: observed, note: "segments drawn into the shadow cascades on one route"}
+  - {at: 0xE0, size: 1, type: u8, name: cascade style width, level: observed}
   - {at: 0xE5, size: 1, type: u8, name: iterations, level: observed}
-  - {at: 0xE8, size: 1, type: u8, name: flags, level: observed, note: "bit 0 iterate, bit 1 simulation rather than pose"}
-  - {at: 0xE9, size: 1, type: u8, name: flags, level: observed, note: "bit 3 keeps position history"}
-  - {at: 0xEA, size: 1, type: u8, name: flags, level: observed, note: "bit 1 masked"}
+  - {at: 0xE8, size: 1, type: u8, name: flags, level: observed, note: "bit 0 iterate, bit 1 simulation rather than pose, bit 5 drawn layer by layer"}
+  - {at: 0xE9, size: 1, type: u8, name: flags, level: observed, note: "bit 3 keeps position history, bit 5 matched against a draw request, bit 6 not drawn"}
+  - {at: 0xEA, size: 1, type: u8, name: flags, level: observed, note: "bit 1 masked, bit 2 drawn by the compute route"}
   - {at: 0xEB, size: 1, type: u8, name: passes, level: observed, note: "which simulation passes run"}
   - {at: 0xEC, size: 1, type: u8, name: results, level: observed, note: "bits 1 and 2 set by the passes and fed back"}
 ```
@@ -348,6 +467,30 @@ group counts as its pre-skinning (1,101 groups in each pass), and 44 pose jobs; 
 spline solves. :observed[one batch of one run] Of the 6,557 generation groups, 5,570 are pose-fed, as are 1,082 of the
 1,095 groups of the 21 masked slots; the 39 style dispatches each have their own slot and layer 0.
 :observed[one batch of one run]
+
+### Drawing the strands
+
+The generated strands are drawn by walking the 16-bit job list again, for the visibility pass and for the shadow
+cascades (`VS_HairStrandGeometry` with `PS_SmhCascadeShadow`). :observed[targeted static decompilation and
+machine-code cross-check; one capture's programs] One routine packs the four root dwords of every such draw: the
+mode, the float bits of a scale, a 16-bit half float above a segment count in the low byte, and the job's slot
+(`+0xAC`). :observed[targeted static decompilation and machine-code cross-check]
+
+| Route | Jobs drawn | Segments, modes | Draw | Confidence |
+|---|---|---|---|---|
+| Visibility, graphics | mask at `+0x30` overlaps the request, `+0xE9` bit 5 matches it, `+0xBC` ≠ 0, `+0xE9` bit 6 clear; jobs of the compute route left out when the pass asks | width (`+0xDC`), mode 0; or, with `+0xE8` bit 5, style width (`+0xDD`) and modes 1 to the layer count (`+0xDB`) | `2 × segments` vertices, `N` (`+0x74`) instances, scale 1 | :observed[targeted static decompilation and machine-code cross-check] |
+| Visibility, compute | the same, with `+0xEA` bit 2 | the same | `ceil((segments − 1) × N / 64)` groups | :observed[targeted static decompilation and machine-code cross-check] |
+| Shadow cascade | from the owner's own list; the owner's mask picks `+0xC0` or `+0xBC` | `+0xDF` and `+0xE0`, or width and style width | `2 × segments` vertices, `trunc(N × scale + 0.5)` instances (a fused multiply-add), skipped at 0 | :observed[targeted static decompilation and machine-code cross-check] |
+
+On the visibility route the half float is `1024 × a / trunc(b + 0.5)` of two floats of the owner, converted with
+rounding mode 3. :observed[targeted static decompilation and machine-code cross-check] The cascade's scale is a ratio
+involving the job's `+0x4C`, clamped. :observed[targeted static decompilation and machine-code cross-check] The shadow
+cascades thus draw fewer strands of a character, and often with fewer segments, than the visibility pass. :inferred
+
+In two captures all 81 visibility draws and all 69 cascade draws have twice the low byte of their third root dword as
+their vertex count. :observed[two captures] In one of them ten slots are drawn in both: the 20 cascade draws of those
+slots all have the instance count the scale gives from the visibility draw's, and only four of the 20 keep the
+visibility draw's vertex count. :observed[one capture]
 
 ## The matrix programs' work queue
 

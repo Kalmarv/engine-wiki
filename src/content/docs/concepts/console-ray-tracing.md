@@ -1,6 +1,6 @@
 ---
 title: Ray-tracing acceleration structures on the console (Xbox Series)
-description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, and how the title's compute programs walk the trees."
+description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, how the title's compute programs walk the trees, and how the screen-probe traces are fed from bins of rays."
 ---
 
 A ray-traced pass needs its scene in an acceleration structure: bottom-level structures (BLAS) over each mesh's
@@ -243,6 +243,33 @@ face, as Direct3D 12 does, such a walk tells whether a probe's ray leaves throug
 sits inside geometry. :inferred Since the maximum distance shrinks only on back faces, a front face beyond the final
 back face lowers the front distance when the walk reaches it before that back face, so that value depends on the order
 of the walk when no front face lies nearer. :inferred
+
+### How the screen-probe traces are fed
+
+The screen-probe trace (`CS_ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar`, of the effect
+`indirect_diffuse_lighting`) runs indirectly, on rays the frame sorts into bins first. In one captured frame the
+dispatches before it are: :observed[one frame of one capture]
+
+| Step | Groups | Confidence |
+|---|---|---|
+| Clear the bins | not read | :observed |
+| Activate rays | 3,600 × 1 × 1 | :observed |
+| Evaluate requests | 57,600 × 1 × 1 | :observed |
+| Bin offsets (`CS_GenerateRayBinOffsets`) | 1 × 1 × 1 | :observed |
+| Clear the counts | 2 × 1 × 1 | :observed |
+| Ray coordinates | 57,600 × 1 × 1 | :observed |
+
+The offsets program reads four bin counts and, for each, makes `(count + 31) >> 5` records of one dword: record `j`
+holds the bin's base plus `32j` in its low 27 bits, and its top five bits are zero except in the last record, which
+holds `count << 27` there, the count modulo 32. It adds to the indirect arguments with four atomic additions, one a bin.
+:observed[the programs' code] The coordinate program stores each ray's linear index `i` as
+`(i >> 7) | ((i & 127) << 16)`. :observed[the programs' code]
+
+The trace has thread groups of 32. Each group reads one record `W`; a lane runs when `(W >> 27) − 1`, unsigned, is at
+least its lane index, so a top field of 0 (a full group, by the wrap of `0 − 1`) runs all 32 lanes and `k` runs the
+first `k`. A running lane reads its coordinate at `(W & 0x7FFFFFF)` plus its lane index and unpacks it as
+`low16 × 128 + high16`, the ray's linear index again. :observed[the program's code] One trace group thus serves 32
+rays of one bin, the last group of a bin only as many as are left. :inferred
 
 ## The nodes
 

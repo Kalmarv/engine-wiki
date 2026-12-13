@@ -76,7 +76,8 @@ bottom-level builds asked for an update (`PERFORM_UPDATE`), made through 7,684 b
 rehydrate calls restoring 3,780 structures and 1,678 copies. :observed[one 330-second run] The builds named 509,553
 opaque and 10,290 non-opaque triangle geometries, the rehydrated structures 7,437 and 1,750. :observed[one 330-second run] The 7,014 top-level
 builds held 6,724,377 instances between them; 1,415 asked for fast tracing and none for fast building.
-:observed[one 330-second run] Refitting in place suits geometry that moves without changing its triangles, such as
+:observed[one 330-second run] In a third run of 330 seconds, 2,017 frames in the world, the title made about 61 bottom-level
+updates a frame, refitting about 291,000 triangles a frame. :observed[one 330-second run] Refitting in place suits geometry that moves without changing its triangles, such as
 skinned meshes, which is what these updates are taken to be. :inferred
 
 The title's own code around the builder groups at most 16 structures into one batched build or rehydrate call. For a
@@ -274,7 +275,11 @@ By the flags of Direct3D 12 ray tracing, `0x200` skips procedural primitives and
 opacity. :inferred The `0xFF` walks of the third structure are the [back-face loops](#back-face-loops). :inferred A mask
 that shares no bit with `0xDA` (`0x20`, `0x04`, `0x01` and their combinations) is reached by none of the near or far
 walks, and only by the `0xFF` walks of the third structure. :observed[the walks' masks] In the run above that is
-21.6% of top level A's instances and 21.2% of B's. :observed[one 330-second run]
+21.6% of top level A's instances and 21.2% of B's. :observed[one 330-second run] The `0x58` walks pass over 26.5% of A's
+instances and 21.9% of B's, the `0x48` walks over 47.0% and 67.8%, the `0x10` instances making the difference.
+:observed[one 330-second run] The hardware drops an instance whose mask fails the test at the instance leaf, before
+it enters that instance's bottom level, so what an excluded instance costs a walk is the top level's own nodes.
+:inferred
 
 ### The candidate test
 

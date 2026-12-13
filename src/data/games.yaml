@@ -48,7 +48,7 @@
   engine: rage
   developer: Rockstar Games
   year: 2026
-  build: "Xbox Series, game_scarlett_master.exe, SHA-256 e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993 (unauthenticated sample)"
+  build: "Xbox Series, game_scarlett_master.exe, SHA-256 e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993"
 
 - id: skate
   name: skate.

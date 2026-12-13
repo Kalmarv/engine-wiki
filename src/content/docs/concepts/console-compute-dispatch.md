@@ -227,7 +227,8 @@ indexes a table of 92 dwords, each `0x80000000` until start-up assigns it: an en
 that drains the ring, any other value hands it to one of the worker threads (five slots at start).
 :observed[targeted static decompilation and machine-code cross-check] Start-up assigns 91 IDs: 0, `0x3E`, `0x3F` and
 `0x40` keep `0x80000000` and the other 87, among them `0x3A` of the skinning and hair callback, are set to `0x1F`.
-:observed[every assignment in the start-up routine] Two different callbacks can carry the same ID.
+:observed[every assignment in the start-up routine] The one entry start-up never writes is the last, `0x5B`.
+:observed[a static pass over the executable's start-up assignments] Two different callbacks can carry the same ID.
 :observed[targeted static decompilation and machine-code cross-check]
 
 ```layout

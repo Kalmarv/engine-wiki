@@ -1,6 +1,6 @@
 ---
 title: Command lists on the console (D3D12.X)
-description: "How a console title records into a Direct3D 12.X command list without calling it: inlined writers that put packets at a write pointer kept in the command-list object, the fields of that object they read and write, the 32 bytes an inlined SetPipelineState stores before it checks for room, and the less common methods it calls through the table."
+description: "How a console title records into a Direct3D 12.X command list without calling it: inlined writers that put packets at a write pointer kept in the command-list object, the fields of that object they read and write, the 32 bytes an inlined SetPipelineState stores before it checks for room, the less common methods it calls through the table, and how it issues its mesh draws."
 sources:
   - title: "Direct3D 12 documentation: ID3D12GraphicsCommandList"
     url: https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nn-d3d12-id3d12graphicscommandlist
@@ -118,6 +118,17 @@ The value the title passes to #142 lives in its rendering context beside the ble
 many places, and is set together with the blend factor. :observed[disassembly of one title's executable] Its four
 16-bit quarters match the RDNA register that masks samples per pixel of a 2 × 2 quad (`PA_SC_AA_MASK`), so #142 sets a
 sample mask for each pixel of the quad, all samples on by default. :inferred
+
+## Mesh draws
+
+The title issues each mesh draw as its own `ExecuteIndirect` of one record, with no count buffer. Over the 675 steady
+frames of one run in the world it made 3,707 of them a frame. :observed[one run, counted where the commands are
+recorded] Their argument records are not laid out one after another: of the 2,165 mesh draws a frame that follow
+another mesh draw with only root-argument commands between them, every one uses the same pipeline as the draw before
+it, and none has its arguments directly after that draw's. :observed[the same run] Between the other consecutive mesh
+draws stands a `SetPipelineState` in 96% of cases and fixed-function state in 3%; no barrier, heap change or memory
+operation separates two of them. :observed[the same run] A frame's mesh draws therefore cannot be merged into fewer
+indirect calls without gathering their arguments into one place first. :inferred
 
 :::open[What the fields from +0x38 to +0x50 and the 32 pipeline bytes hold]
 The scan shows where the inlined writers read and write, not what the values mean. Which part of a pipeline state the

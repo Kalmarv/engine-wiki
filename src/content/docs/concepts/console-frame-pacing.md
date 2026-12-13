@@ -1,6 +1,6 @@
 ---
 title: Frame pacing on the console (D3D12.X)
-description: "How a console title paces and presents its frames through Direct3D 12.X: the 8-byte frame-interval record it applies to the device, the 60 and 120 Hz period table and the target rate behind it, the frame events it waits on, its five pacing modes, its software limiter, the present on its submit thread, and the simulation clock with its minimum step."
+description: "How a console title paces and presents its frames through Direct3D 12.X: the 8-byte frame-interval record it applies to the device, the 60 and 120 Hz period table and the target rate behind it, the frame events it waits on, its five pacing modes, its software limiter, the present on its submit thread, the watchdog that stops it when presents stop, and the simulation clock with its minimum step."
 ---
 
 On PC a title paces its frames through its swap chain's sync interval. A console title built against the extended
@@ -93,6 +93,18 @@ token by waiting on the frame event with a time-out of 0 (unless mode 2 has alre
 4. It waits, with no time-out, on the present event (event 2) of the frame the given number of frames back.
 5. It calls the queue's `PresentX`.
 
+### When presents stop
+
+When the title presents nothing for about 30 seconds it stops itself: code at RVA `0x23CF683` of its executable writes
+to address 0. Runs whose presents stopped for that long crashed there, whatever stopped them (a GPU that took that long
+to compile its shaders, or submissions held back for more than 27 seconds). :observed[the crashes of several runs]
+The write is a deliberate stall watchdog. :inferred
+
+:::open[What does the watchdog measure?]
+The code around `0x23CF683` has not been read: what it counts (presents, frames or another heartbeat), its exact time
+limit and whether a setting changes it are not established.
+:::
+
 ## The simulation clock
 
 The title's game code reads time from one shared clock record, which an update function advances by a step taken
@@ -168,4 +180,5 @@ what reads the three Series S timing values have not been established; nor what 
 a menu setting writes `F`.
 :::
 
-See also [command lists on the console](/concepts/console-command-lists/) for how the title records the work it submits.
+See also [command lists on the console](/concepts/console-command-lists/) for how the title records the work it submits,
+and [render resolution on the console](/concepts/console-render-resolution/) for the size it renders at.

@@ -1,6 +1,6 @@
 ---
 title: Ray-tracing acceleration structures on the console (Xbox Series)
-description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, how the title fills its instance arrays, how the title's compute programs walk the trees, and how the screen-probe traces are fed from bins of rays."
+description: "How a console title builds the acceleration structures its ray-traced passes read: a builder library it ships beside its executable, batched build and rehydrate calls, where the builder's buffers lie, how the title fills its instance arrays, the top levels and instance masks in play, how the title's compute programs walk the trees, the masks and candidate test of the probe walks, and how the screen-probe traces are fed from bins of rays."
 ---
 
 A ray-traced pass needs its scene in an acceleration structure: bottom-level structures (BLAS) over each mesh's
@@ -158,7 +158,9 @@ instance arrays]
 
 The flag values are Direct3D 12's instance flags: `4` `FORCE_OPAQUE`, `8` `FORCE_NON_OPAQUE`, `1`
 `TRIANGLE_CULL_DISABLE` and `2` `TRIANGLE_FRONT_COUNTERCLOCKWISE`, so an instance is never both forced opaque and
-forced non-opaque. :inferred `0xC0` is no flag of the PC headers; its meaning on the console is not established. :unknown
+forced non-opaque. :inferred The function that makes the flags byte, lifted from the executable and run on all 256
+values of its input byte, gives this mapping on every one and keeps the input's upper bits. :proven[the function run
+on all 256 inputs] `0xC0` is no flag of the PC headers; its meaning on the console is not established. :unknown
 
 Before writing the record, the title may turn the three axes by a 3 × 3 basis from a table of its own (48-byte
 entries), named by a 16-bit index in the instance's job, and leaves the position as it is. :observed[the title's code]
@@ -175,6 +177,27 @@ bit and is left out. :observed[the title's code] Each top level keeps two or thr
 instances into one of them, chosen by a frame counter modulo their number. :observed[the title's code] The title asks
 for a build of every top level it admits each frame without comparing its instances with the previous frame's.
 :observed[the title's code]
+
+### Top levels and masks in play
+
+One run of the title kept five top levels live, built 10,244 times with 9,792,249 instances in all, and none of the
+builds was an update. :observed[one run] Of the 746,209 geometries in its bottom-level builds, 732,968 (98.2%) were
+opaque; the rehydrated structures held 7,422 opaque geometries and 1,715 non-opaque ones. :observed[the same run]
+
+In another run of 330 seconds, each build's instances were read as the build was recorded, and an instance counted as
+active when its bottom-level address was not 0. Every instance was active, and two top levels hold almost all of them:
+:observed[one 330-second run, every build]
+
+| Top level | Builds | Instances a build | Masks, by share of the instances | Confidence |
+|---|---|---|---|---|
+| A | 2,001 | 3,297 | `0x60` 33.9%, `0x10` 20.7%, `0x20` 17.1%, `0x40` 16.9%, `0x80` 4.8%, `0x04` 4.2%, `0x08` 2.2%, `0x01` 0.3% | :observed |
+| B | 2,001 | 1,460 | `0x10` 46.0%, `0x20` 21.0%, `0x40` 21.0%, `0x60` 11.1%, `0x80` 0.6%, `0x04` 0.2% | :observed |
+| C | 1,933 | 1 | `0x10` 97.5%, `0x60` 1.6%, `0x80` 0.8%, `0x40` 0.1% | :observed |
+| D | 2,001 | 2 | `0x40` | :observed |
+| E | 2,001 | 1 | `0x40` | :observed |
+
+Every mask but `0x60` sets a single bit. :observed[the same run] About one build of each top level a frame
+fits the rule above. :inferred
 
 ## Rehydrated structures
 
@@ -234,6 +257,46 @@ What the walks return differs:
 
 The two visibility loops need neither the closest hit nor its attributes, so an any-hit query (on PC, a `RayQuery`
 with `ACCEPT_FIRST_HIT`) gives the same answer. :inferred
+
+### The masks and flags of the probe walks
+
+Three of the dispatched programs walk two top levels bound side by side, a near one and a far one, and a third
+structure bound after them. Their walks test these instance masks and ray flags: :observed[the 17 walks of the three
+programs, each followed back to the structure it is given]
+
+| Program | Near | Far | Third | Confidence |
+|---|---|---|---|---|
+| `CS_ScreenProbes_TraceRays_*` | 1 walk: `0xDA`, `0x210` | 2 walks: `0xDA`, `0x210` | 2 walks: `0xFF`, `0x200` | :observed |
+| `CS_IrradianceCache_GatherVBuffer_WithFar` | 3 walks: `0x58`, `0x200` | 4 walks: `0x58`, `0x200` | 1 walk: `0xFF`, `0x200` | :observed |
+| a third program | 1 walk: `0x48`, `0x200`; 1 walk: `0x58`, `0x210` | 2 walks: `0x48`, `0x200` | — | :observed |
+
+By the flags of Direct3D 12 ray tracing, `0x200` skips procedural primitives and `0x10` culls back faces; no walk forces
+opacity. :inferred The `0xFF` walks of the third structure are the [back-face loops](#back-face-loops). :inferred A mask
+that shares no bit with `0xDA` (`0x20`, `0x04`, `0x01` and their combinations) is reached by none of the near or far
+walks, and only by the `0xFF` walks of the third structure. :observed[the walks' masks] In the run above that is
+21.6% of top level A's instances and 21.2% of B's. :observed[one 330-second run]
+
+### The candidate test
+
+A non-opaque triangle the probe walks meet goes through their candidate step, which reads a material word: the first
+dword of a 116-byte record in a table of the title's, at the index of the instance's hit-group contribution plus the
+hit's geometry index. :observed[the three programs' code] The first of these conditions that holds decides the
+candidate: :observed[the programs' candidate steps, run over both faces and all 1,024 combinations of bits 8–17,
+124,928 cases]
+
+| Word | Result | Confidence |
+|---|---|---|
+| bit 12 set | rejected; the near walk can record the nearest distance and set a flag | :observed |
+| bit 11 set | rejected; the near walk can record the nearest instance ID's low 10 bits plus 1 | :observed |
+| any of bits 14–17 set (`0x3C000`) | rejected; in the screen-probe near walk bit 17 sets a tag that stays set for the rest of the walk | :observed |
+| bit 9 set | rejected; the nearest instance ID's low 10 bits are kept where a walk records them | :observed |
+| none of these | accepted in the screen-probe walks; the irradiance-cache walks accept a front face, and a back face only when bit 8 is set | :observed |
+
+The walks of the third structure do not read the word: a non-opaque front face lowers the nearest-front-face distance
+and is rejected, and a back face is accepted. :observed[the same cases] A word with none of `0x3DA00` set is thus
+accepted by every main walk of the screen-probe trace, and, with bit 8 also set, by the irradiance-cache walks too.
+:inferred Because the tag of bit 17 stays set, the order in which the walk meets the triangles can change what it
+returns. :inferred
 
 The closest-hit loops keep the committed hit in registers while they walk: the hit distance (the register passed as
 the ray's maximum distance to `image_bvh64_intersect_ray`, so later nodes are tested against the nearest hit so far),

@@ -42,6 +42,14 @@
   year: 2025
   build: "Enhanced, Steam PC, executable 1.0.1158.16; inspected October 2026"
 
+- id: gta-vi
+  name: Grand Theft Auto VI
+  short: GTA VI
+  engine: rage
+  developer: Rockstar Games
+  year: 2026
+  build: "Xbox Series, game_scarlett_master.exe, SHA-256 e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993 (unauthenticated sample)"
+
 - id: skate
   name: skate.
   short: skate.
